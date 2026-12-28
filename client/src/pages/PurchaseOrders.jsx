@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
@@ -133,6 +132,8 @@ function SearchableItemSelect({
   onChange,
   disabledItemIds = [],
 }) {
+  const { t } = useTranslation();
+
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef(null);
@@ -173,7 +174,9 @@ function SearchableItemSelect({
       <input
         type="text"
         value={open ? search : selectedItem?.name || ""}
-        placeholder="Type to search items..."
+        placeholder={t(
+          "purchaseOrders.form.searchItemsPlaceholder"
+        )}
         onFocus={() => {
           setSearch("");
           setOpen(true);
@@ -210,7 +213,7 @@ function SearchableItemSelect({
         <div className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
           {filteredItems.length === 0 ? (
             <p className="px-3 py-3 text-sm text-gray-500">
-              No items found.
+              {t("purchaseOrders.form.noItemsFound")}
             </p>
           ) : (
             filteredItems.map((item) => {
@@ -234,7 +237,8 @@ function SearchableItemSelect({
                   }`}
                 >
                   {item.name}
-                  {isDisabled && " (Already selected)"}
+                  {isDisabled &&
+                    ` (${t("purchaseOrders.form.alreadySelected")})`}
                 </button>
               );
             })
@@ -501,7 +505,9 @@ export default function PurchaseOrders() {
     event.preventDefault();
 
     if (!form.orderItems.length) {
-      setError("Please add at least one order item.");
+      setError(
+        t("purchaseOrders.validation.addAtLeastOneItem")
+      );
       return;
     }
 
@@ -510,14 +516,14 @@ export default function PurchaseOrders() {
     for (const line of form.orderItems) {
       if (!line.itemId) {
         setError(
-          "Please select an item for every order line."
+          t("purchaseOrders.validation.selectEveryItem")
         );
         return;
       }
 
       if (seenItemIds.has(line.itemId)) {
         setError(
-          "Please remove duplicate items or combine their quantities."
+          t("purchaseOrders.validation.duplicateItems")
         );
         return;
       }
@@ -529,7 +535,7 @@ export default function PurchaseOrders() {
         Number(line.quantity) <= 0
       ) {
         setError(
-          "Item quantity must be greater than zero."
+          t("purchaseOrders.validation.invalidQuantity")
         );
         return;
       }
@@ -541,7 +547,7 @@ export default function PurchaseOrders() {
         unitPrice < 0
       ) {
         setError(
-          "Selected item has an invalid unit price."
+          t("purchaseOrders.validation.invalidUnitPrice")
         );
         return;
       }
@@ -553,7 +559,7 @@ export default function PurchaseOrders() {
       form.expectedDeliveryDate < form.orderDate
     ) {
       setError(
-        "Expected delivery date cannot be earlier than the order date."
+        t("purchaseOrders.validation.invalidDeliveryDate")
       );
       return;
     }
@@ -830,7 +836,7 @@ export default function PurchaseOrders() {
                     <td className="px-4 py-3 text-gray-600">
                       {order.supplierName ||
                         order.supplierSnapshot?.supplierName ||
-                        NO_REGISTERED_SUPPLIER}
+                        t("purchaseOrders.noRegisteredSupplier")}
                     </td>
 
                     <td className="px-4 py-3 text-gray-600">
@@ -1052,7 +1058,7 @@ export default function PurchaseOrders() {
                     className="w-full rounded-lg border border-gray-300 p-2.5 outline-none focus:border-blue-500"
                   >
                     <option value="">
-                      No Registered Supplier
+                      {t("purchaseOrders.noRegisteredSupplier")}
                     </option>
 
                     {activeSuppliers.map((supplier) => (
@@ -1086,9 +1092,7 @@ export default function PurchaseOrders() {
 
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">
-                    {t(
-                      "purchaseOrders.form.expectedDeliveryDate"
-                    )}
+                    {t("purchaseOrders.form.expectedDeliveryDate")}
                   </label>
 
                   <input
@@ -1175,7 +1179,7 @@ export default function PurchaseOrders() {
                         {/* LINE TOTAL */}
                         <div className="md:col-span-3">
                           <label className="mb-1 block text-xs font-medium text-gray-600">
-                            Line Total (LKR)
+                            {t("purchaseOrders.form.lineTotal")}
                           </label>
 
                           <input
@@ -1221,7 +1225,7 @@ export default function PurchaseOrders() {
               <div className="flex justify-end rounded-lg bg-gray-50 p-4">
                 <div className="text-right">
                   <p className="text-sm text-gray-500">
-                    Total Amount
+                    {t("purchaseOrders.form.totalAmount")}
                   </p>
 
                   <p className="text-2xl font-bold text-gray-800">
@@ -1302,7 +1306,7 @@ export default function PurchaseOrders() {
                         (supplier) =>
                           supplier.id === viewingOrder.supplierId
                       )?.supplierName ||
-                      NO_REGISTERED_SUPPLIER}
+                      t("purchaseOrders.noRegisteredSupplier")}
                   </p>
                 </div>
 
@@ -1333,9 +1337,7 @@ export default function PurchaseOrders() {
 
                 <div>
                   <p className="text-xs text-gray-500">
-                    {t(
-                      "purchaseOrders.view.expectedDeliveryDate"
-                    )}
+                    {t("purchaseOrders.view.expectedDeliveryDate")}
                   </p>
 
                   <p className="font-medium text-gray-800">
@@ -1365,7 +1367,7 @@ export default function PurchaseOrders() {
                         </th>
 
                         <th className="px-3 py-3">
-                          Line Total
+                          {t("purchaseOrders.form.lineTotal")}
                         </th>
                       </tr>
                     </thead>
@@ -1377,9 +1379,7 @@ export default function PurchaseOrders() {
                             colSpan="3"
                             className="px-3 py-6 text-center text-gray-500"
                           >
-                            {t(
-                              "purchaseOrders.view.noItems"
-                            )}
+                            {t("purchaseOrders.view.noItems")}
                           </td>
                         </tr>
                       ) : (
@@ -1433,7 +1433,7 @@ export default function PurchaseOrders() {
               <div className="flex justify-end rounded-lg bg-gray-50 p-4">
                 <div className="text-right">
                   <p className="text-sm text-gray-500">
-                    Total Amount
+                    {t("purchaseOrders.form.totalAmount")}
                   </p>
 
                   <p className="text-xl font-bold text-gray-800">

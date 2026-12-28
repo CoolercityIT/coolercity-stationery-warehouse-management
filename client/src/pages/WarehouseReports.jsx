@@ -316,13 +316,7 @@ export default function WarehouseReports() {
       {/* HEADER */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-gray-800">
-            {t("warehouseReports.title")}
-          </h1>
-
-          <p className="text-sm text-gray-500 mt-1">
-            {t("warehouseReports.description")}
-          </p>
+          
         </div>
 
         <button

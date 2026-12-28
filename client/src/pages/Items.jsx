@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import {
   Plus,
@@ -137,7 +136,7 @@ function Items() {
       !Number.isFinite(unitPrice) ||
       unitPrice < 0
     ) {
-      setFormError("Please enter a valid non-negative unit price.");
+      setFormError(t("items.errors.invalidPrice"));
       return;
     }
 
@@ -150,9 +149,7 @@ function Items() {
         !Number.isFinite(reorderLevel) ||
         reorderLevel < 0
       ) {
-        setFormError(
-          "Please enter a valid non-negative reorder level."
-        );
+        setFormError(t("items.errors.reorderLevel"));
         return;
       }
     }
@@ -253,10 +250,12 @@ function Items() {
               <div className="rounded-lg bg-blue-100 p-3 text-blue-600">
                 <Package size={22} />
               </div>
+
               <div>
                 <p className="text-sm text-slate-500">
                   {t("items.summary.total")}
                 </p>
+
                 <h2 className="text-2xl font-bold text-slate-800">
                   {items.length}
                 </h2>
@@ -268,10 +267,13 @@ function Items() {
             <p className="text-sm text-slate-500">
               {t("items.summary.active")}
             </p>
+
             <h2 className="mt-2 text-2xl font-bold text-green-600">
-              {items.filter(
-                (item) => item.isActive !== false
-              ).length}
+              {
+                items.filter(
+                  (item) => item.isActive !== false
+                ).length
+              }
             </h2>
           </div>
 
@@ -279,10 +281,13 @@ function Items() {
             <p className="text-sm text-slate-500">
               {t("items.summary.inactive")}
             </p>
+
             <h2 className="mt-2 text-2xl font-bold text-slate-500">
-              {items.filter(
-                (item) => item.isActive === false
-              ).length}
+              {
+                items.filter(
+                  (item) => item.isActive === false
+                ).length
+              }
             </h2>
           </div>
 
@@ -340,11 +345,11 @@ function Items() {
                   </th>
 
                   <th className="px-5 py-4">
-                    Unit Price
+                    {t("items.table.unitPrice")}
                   </th>
 
                   <th className="px-5 py-4">
-                    Reorder Level
+                    {t("items.table.reorderLevel")}
                   </th>
 
                   <th className="px-5 py-4">
@@ -560,7 +565,7 @@ function Items() {
                 {/* Unit Price */}
                 <div className="mb-4">
                   <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Unit Price (Rs.)
+                    {t("items.form.unitPrice")}
                   </label>
 
                   <input
@@ -574,7 +579,7 @@ function Items() {
                         unitPrice: e.target.value,
                       })
                     }
-                    placeholder="Enter unit price"
+                    placeholder={t("items.form.unitPricePlaceholder")}
                     className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-blue-500"
                     required
                   />
@@ -583,7 +588,7 @@ function Items() {
                 {/* Reorder Level */}
                 <div className="mb-5">
                   <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Reorder Level
+                    {t("items.form.reorderLevel")}
                   </label>
 
                   <input
@@ -597,13 +602,12 @@ function Items() {
                         reorderLevel: e.target.value,
                       })
                     }
-                    placeholder="Enter minimum stock level"
+                    placeholder={t("items.form.reorderPlaceholder")}
                     className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-blue-500"
                   />
 
                   <p className="mt-1 text-xs text-slate-500">
-                    Minimum stock quantity before a reorder is required.
-                    Leave blank if not applicable.
+                    {t("items.form.reorderHelp")}
                   </p>
                 </div>
 

@@ -27,8 +27,6 @@ const WarehouseDashboard = () => {
   // DATE HELPERS
   // ======================================================
 
-  // Supports Firestore Timestamp, JavaScript Date,
-  // serialized Firestore Timestamp and date strings.
   function getDateMilliseconds(value) {
     if (!value) return 0;
 
@@ -92,9 +90,7 @@ const WarehouseDashboard = () => {
       const getArray = (response, key) => {
         const data = response?.data;
 
-        if (Array.isArray(data)) {
-          return data;
-        }
+        if (Array.isArray(data)) return data;
 
         if (Array.isArray(data?.[key])) {
           return data[key];
@@ -108,19 +104,9 @@ const WarehouseDashboard = () => {
       };
 
       const warehouseItems = getArray(itemsRes, "items");
+      const warehouseReceipts = getArray(receiptsRes, "receipts");
+      const customerOrders = getArray(ordersRes, "orders");
 
-      const warehouseReceipts = getArray(
-        receiptsRes,
-        "receipts"
-      );
-
-      const customerOrders = getArray(
-        ordersRes,
-        "orders"
-      );
-
-      // Only actually issued customer orders
-      // are included as warehouse issuing activities.
       const issuedOrders = customerOrders
         .filter((order) => order.issued === true)
         .map((order) => ({
@@ -179,6 +165,19 @@ const WarehouseDashboard = () => {
     return "In Stock";
   };
 
+  const translateStockStatus = (status) => {
+    const statusKeys = {
+      "In Stock": "inStock",
+      "Low Stock": "lowStock",
+      "Reorder Level Reached": "reorderLevelReached",
+      "Out of Stock": "outOfStock",
+    };
+
+    return statusKeys[status]
+      ? t(`warehouseDashboard.${statusKeys[status]}`)
+      : status;
+  };
+
   // ======================================================
   // INVENTORY SUMMARY
   // ======================================================
@@ -217,11 +216,7 @@ const WarehouseDashboard = () => {
   const totalReceived = activeItems.reduce(
     (sum, item) =>
       sum +
-      Number(
-        item.totalStockIn ??
-        item.receivedIn ??
-        0
-      ),
+      Number(item.totalStockIn ?? item.receivedIn ?? 0),
     0
   );
 
@@ -245,8 +240,7 @@ const WarehouseDashboard = () => {
     ...receipts.map((record) => ({
       ...record,
       activityType: "Receiving",
-      activityDate:
-        record.receiptDate || record.createdAt,
+      activityDate: record.receiptDate || record.createdAt,
       activityNumber:
         record.receiptNumber ||
         record.purchaseOrderNumber ||
@@ -256,23 +250,18 @@ const WarehouseDashboard = () => {
     ...issues.map((record) => ({
       ...record,
       activityType: "Issuing",
-
-      // Important: use the actual issuedAt timestamp.
-      activityDate:
-        record.issuedAt || record.issueDate,
-
+      activityDate: record.issuedAt || record.issueDate,
       activityNumber:
         record.orderNumber ||
         record.issueNumber ||
         record.id,
     })),
   ]
-    .sort((a, b) => {
-      return (
+    .sort(
+      (a, b) =>
         getDateMilliseconds(b.activityDate) -
         getDateMilliseconds(a.activityDate)
-      );
-    })
+    )
     .slice(0, 8);
 
   // ======================================================
@@ -373,19 +362,17 @@ const WarehouseDashboard = () => {
 
   let chartOffset = 0;
 
-  const inventoryGradient = inventoryChartData.map(
-    (item) => {
-      const percentage =
-        totalStatusItems > 0
-          ? (item.value / totalStatusItems) * 100
-          : 0;
+  const inventoryGradient = inventoryChartData.map((item) => {
+    const percentage =
+      totalStatusItems > 0
+        ? (item.value / totalStatusItems) * 100
+        : 0;
 
-      const start = chartOffset;
-      chartOffset += percentage;
+    const start = chartOffset;
+    chartOffset += percentage;
 
-      return `${item.color} ${start}% ${chartOffset}%`;
-    }
-  );
+    return `${item.color} ${start}% ${chartOffset}%`;
+  });
 
   // ======================================================
   // STOCK MOVEMENT CHART
@@ -444,15 +431,12 @@ const WarehouseDashboard = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
+      <div className="flex min-h-[400px] items-center justify-center">
         <RefreshCw
-          className="animate-spin mr-2"
+          className="mr-2 animate-spin"
           size={22}
         />
-
-        <span>
-          {t("warehouseDashboard.loading")}
-        </span>
+        <span>{t("warehouseDashboard.loading")}</span>
       </div>
     );
   }
@@ -465,12 +449,12 @@ const WarehouseDashboard = () => {
     <div className="min-h-screen bg-slate-50 p-4 md:p-8">
 
       {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div></div>
 
         <button
           onClick={fetchDashboardData}
-          className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
+          className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white transition hover:bg-blue-700"
         >
           <RefreshCw size={17} />
           {t("warehouseDashboard.refresh")}
@@ -479,25 +463,25 @@ const WarehouseDashboard = () => {
 
       {/* ERROR MESSAGE */}
       {error && (
-        <div className="p-4 mb-5 bg-red-50 text-red-700 rounded-lg">
+        <div className="mb-5 rounded-lg bg-red-50 p-4 text-red-700">
           {error}
         </div>
       )}
 
       {/* INVENTORY SUMMARY */}
       <section>
-        <h2 className="text-lg font-semibold text-gray-700 mb-3">
+        <h2 className="mb-3 text-lg font-semibold text-gray-700">
           {t("warehouseDashboard.inventorySummary")}
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
           {summaryCards.map((card) => {
             const Icon = card.icon;
 
             return (
               <div
                 key={card.title}
-                className="bg-white rounded-xl shadow-sm border border-gray-100 p-5"
+                className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm"
               >
                 <div className="flex items-center justify-between">
                   <div>
@@ -505,12 +489,12 @@ const WarehouseDashboard = () => {
                       {card.title}
                     </p>
 
-                    <h3 className="text-2xl font-bold text-gray-800 mt-2">
+                    <h3 className="mt-2 text-2xl font-bold text-gray-800">
                       {card.value.toLocaleString()}
                     </h3>
                   </div>
 
-                  <div className={`p-3 rounded-lg ${card.color}`}>
+                  <div className={`rounded-lg p-3 ${card.color}`}>
                     <Icon size={23} />
                   </div>
                 </div>
@@ -522,21 +506,21 @@ const WarehouseDashboard = () => {
 
       {/* STOCK OVERVIEW */}
       <section>
-        <h2 className="text-lg font-semibold text-gray-700 mt-6 mb-5">
+        <h2 className="mb-5 mt-6 text-lg font-semibold text-gray-700">
           {t("warehouseDashboard.stockOverview")}
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {stockCards.map((card) => {
             const Icon = card.icon;
 
             return (
               <div
                 key={card.title}
-                className="bg-white rounded-xl shadow-sm border border-gray-100 p-5"
+                className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm"
               >
                 <div className="flex items-center gap-3">
-                  <div className="p-3 rounded-lg bg-indigo-100 text-indigo-600">
+                  <div className="rounded-lg bg-indigo-100 p-3 text-indigo-600">
                     <Icon size={23} />
                   </div>
 
@@ -558,21 +542,21 @@ const WarehouseDashboard = () => {
 
       {/* WAREHOUSE ANALYTICS */}
       <section className="mt-8">
-        <h2 className="text-lg font-semibold text-gray-700 mb-5">
+        <h2 className="mb-5 text-lg font-semibold text-gray-700">
           {t("warehouseDashboard.analytics")}
         </h2>
 
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
 
           {/* INVENTORY STATUS DOUGHNUT CHART */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-            <h3 className="text-base font-semibold text-gray-800 mb-6">
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <h3 className="mb-6 text-base font-semibold text-gray-800">
               {t("warehouseDashboard.inventoryStatusChart")}
             </h3>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-8">
+            <div className="flex flex-col items-center justify-center gap-8 sm:flex-row">
               <div
-                className="w-48 h-48 rounded-full flex items-center justify-center shrink-0"
+                className="flex h-48 w-48 shrink-0 items-center justify-center rounded-full"
                 style={{
                   background:
                     totalStatusItems > 0
@@ -580,7 +564,7 @@ const WarehouseDashboard = () => {
                       : "#e5e7eb",
                 }}
               >
-                <div className="w-28 h-28 bg-white rounded-full flex flex-col items-center justify-center">
+                <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full bg-white">
                   <span className="text-3xl font-bold text-gray-800">
                     {totalStatusItems}
                   </span>
@@ -599,7 +583,7 @@ const WarehouseDashboard = () => {
                   >
                     <div className="flex items-center gap-2">
                       <span
-                        className="w-3 h-3 rounded-full"
+                        className="h-3 w-3 rounded-full"
                         style={{
                           backgroundColor: item.color,
                         }}
@@ -620,15 +604,15 @@ const WarehouseDashboard = () => {
           </div>
 
           {/* STOCK OVERVIEW BAR CHART */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-            <h3 className="text-base font-semibold text-gray-800 mb-6">
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <h3 className="mb-6 text-base font-semibold text-gray-800">
               {t("warehouseDashboard.stockMovementChart")}
             </h3>
 
             <div className="space-y-6">
               {stockMovementData.map((item) => (
                 <div key={item.label}>
-                  <div className="flex justify-between items-center mb-2">
+                  <div className="mb-2 flex items-center justify-between">
                     <span className="text-sm text-gray-600">
                       {item.label}
                     </span>
@@ -638,7 +622,7 @@ const WarehouseDashboard = () => {
                     </span>
                   </div>
 
-                  <div className="w-full h-4 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="h-4 w-full overflow-hidden rounded-full bg-gray-100">
                     <div
                       className="h-full rounded-full transition-all duration-500"
                       style={{
@@ -655,13 +639,13 @@ const WarehouseDashboard = () => {
           </div>
 
           {/* TOP STOCK ITEMS CHART */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 xl:col-span-2">
-            <h3 className="text-base font-semibold text-gray-800 mb-6">
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm xl:col-span-2">
+            <h3 className="mb-6 text-base font-semibold text-gray-800">
               {t("warehouseDashboard.topStockItems")}
             </h3>
 
             {topStockItems.length === 0 ? (
-              <p className="text-center text-gray-500 py-8">
+              <p className="py-8 text-center text-gray-500">
                 {t("warehouseDashboard.noStockItems")}
               </p>
             ) : (
@@ -670,11 +654,9 @@ const WarehouseDashboard = () => {
                   const stock = Number(item.currentStock || 0);
 
                   return (
-                    <div
-                      key={item.id || item._id || item.name}
-                    >
-                      <div className="flex justify-between items-center gap-3 mb-2">
-                        <span className="text-sm font-medium text-gray-700 truncate">
+                    <div key={item.id || item._id || item.name}>
+                      <div className="mb-2 flex items-center justify-between gap-3">
+                        <span className="truncate text-sm font-medium text-gray-700">
                           {item.name}
                         </span>
 
@@ -683,9 +665,9 @@ const WarehouseDashboard = () => {
                         </span>
                       </div>
 
-                      <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden">
+                      <div className="h-3 w-full overflow-hidden rounded-full bg-gray-100">
                         <div
-                          className="h-full bg-indigo-500 rounded-full transition-all duration-500"
+                          className="h-full rounded-full bg-indigo-500 transition-all duration-500"
                           style={{
                             width: `${
                               (stock / maxItemStock) * 100
@@ -701,71 +683,88 @@ const WarehouseDashboard = () => {
           </div>
 
           {/* RECENT WAREHOUSE ACTIVITIES */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 xl:col-span-2">
-            <h3 className="text-base font-semibold text-gray-800 mb-5">
-              Recent Warehouse Activities
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm xl:col-span-2">
+            <h3 className="mb-5 text-base font-semibold text-gray-800">
+              {t("warehouseDashboard.recentActivities")}
             </h3>
 
             {recentActivities.length === 0 ? (
-              <p className="text-center text-gray-500 py-8">
-                No recent warehouse activities
+              <p className="py-8 text-center text-gray-500">
+                {t("warehouseDashboard.noRecentActivities")}
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+                <table className="w-full text-left text-sm">
                   <thead className="bg-gray-50 text-gray-600">
                     <tr>
-                      <th className="p-3">Activity</th>
-                      <th className="p-3">Reference</th>
-                      <th className="p-3">Date</th>
-                      <th className="p-3">Customer / Supplier</th>
+                      <th className="p-3">
+                        {t("warehouseDashboard.activity")}
+                      </th>
+                      <th className="p-3">
+                        {t("warehouseDashboard.reference")}
+                      </th>
+                      <th className="p-3">
+                        {t("warehouseDashboard.date")}
+                      </th>
+                      <th className="p-3">
+                        {t("warehouseDashboard.customerSupplier")}
+                      </th>
                     </tr>
                   </thead>
 
                   <tbody>
-                    {recentActivities.map((activity, index) => (
-                      <tr
-                        key={
-                          activity.id ||
-                          activity.orderNumber ||
-                          activity.receiptNumber ||
-                          index
-                        }
-                        className="border-t border-gray-100"
-                      >
-                        <td className="p-3">
-                          <span
-                            className={`inline-flex items-center gap-2 px-2 py-1 rounded-md ${
-                              activity.activityType === "Receiving"
-                                ? "bg-green-50 text-green-700"
-                                : "bg-blue-50 text-blue-700"
-                            }`}
-                          >
-                            {activity.activityType === "Receiving" ? (
-                              <ArrowDownCircle size={15} />
-                            ) : (
-                              <ArrowUpCircle size={15} />
-                            )}
+                    {recentActivities.map((activity, index) => {
+                      const isReceiving =
+                        activity.activityType === "Receiving";
 
-                            {activity.activityType}
-                          </span>
-                        </td>
+                      return (
+                        <tr
+                          key={
+                            activity.id ||
+                            activity.orderNumber ||
+                            activity.receiptNumber ||
+                            index
+                          }
+                          className="border-t border-gray-100"
+                        >
+                          <td className="p-3">
+                            <span
+                              className={`inline-flex items-center gap-2 rounded-md px-2 py-1 ${
+                                isReceiving
+                                  ? "bg-green-50 text-green-700"
+                                  : "bg-blue-50 text-blue-700"
+                              }`}
+                            >
+                              {isReceiving ? (
+                                <ArrowDownCircle size={15} />
+                              ) : (
+                                <ArrowUpCircle size={15} />
+                              )}
 
-                        <td className="p-3 font-medium text-gray-700">
-                          {activity.activityNumber || "-"}
-                        </td>
+                              {t(
+                                isReceiving
+                                  ? "warehouseDashboard.receiving"
+                                  : "warehouseDashboard.issuing"
+                              )}
+                            </span>
+                          </td>
 
-                        <td className="p-3 text-gray-600">
-                          {formatDate(activity.activityDate)}
-                        </td>
+                          <td className="p-3 font-medium text-gray-700">
+                            {activity.activityNumber || "-"}
+                          </td>
 
-                        <td className="p-3 text-gray-600">
-                          {activity.customerName ||
-                            activity.supplierName ||
-                            "-"}
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="p-3 text-gray-600">
+                            {formatDate(activity.activityDate)}
+                          </td>
+
+                          <td className="p-3 text-gray-600">
+                            {activity.customerName ||
+                              activity.supplierName ||
+                              "-"}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

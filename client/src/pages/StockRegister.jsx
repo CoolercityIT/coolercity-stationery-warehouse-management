@@ -548,12 +548,7 @@ function StockRegister() {
       {/* PAGE HEADER */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-bold text-gray-800">
-            {t("stockRegister.title")}
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {t("stockRegister.description")}
-          </p>
+          
         </div>
 
         <button

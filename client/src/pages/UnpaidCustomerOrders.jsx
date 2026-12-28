@@ -1,5 +1,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   RefreshCw,
   Search,
@@ -34,16 +35,29 @@ const getDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-const formatDate = (value) => {
+const formatDate = (value, language) => {
   const date = getDate(value);
-  return date ? date.toLocaleString("en-LK") : "-";
+  if (!date) return "-";
+
+  const locale = language?.startsWith("zh") ? "zh-CN" : "en-LK";
+
+  return date.toLocaleString(locale, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 };
 
-const formatCurrency = (value) =>
-  `Rs. ${Number(value || 0).toLocaleString("en-LK", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+const formatCurrency = (value, language) =>
+  `Rs. ${Number(value || 0).toLocaleString(
+    language?.startsWith("zh") ? "zh-CN" : "en-LK",
+    {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }
+  )}`;
 
 const getItems = (order) =>
   Array.isArray(order?.items)
@@ -81,7 +95,6 @@ const isUnpaidOrder = (order) => {
   const status = String(order?.status || "").toLowerCase();
   const paymentStatus = String(order?.paymentStatus || "").toLowerCase();
 
-  // Only orders where the customer has not submitted payment.
   return (
     order?.paymentSubmitted !== true &&
     ["awaiting_payment", "expired"].includes(status) &&
@@ -93,26 +106,32 @@ const getOrderStatus = (order, now) => {
   const status = String(order?.status || "").toLowerCase();
 
   if (status === "expired" || getRemainingMilliseconds(order, now) <= 0) {
-    return "Expired";
+    return "expired";
   }
 
-  return "Awaiting Payment";
+  return "awaitingPayment";
 };
 
-const StatusBadge = ({ status }) => {
-  const styles =
-    status === "Expired"
-      ? "bg-red-100 text-red-700"
-      : "bg-amber-100 text-amber-700";
+const StatusBadge = ({ status, t }) => {
+  const isExpired = status === "expired";
+
+  const styles = isExpired
+    ? "bg-red-100 text-red-700"
+    : "bg-amber-100 text-amber-700";
 
   return (
-    <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles}`}>
-      {status}
+    <span
+      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles}`}
+    >
+      {t(`unpaidOrders.status.${status}`)}
     </span>
   );
 };
 
 export default function UnpaidCustomerOrders() {
+  const { t, i18n } = useTranslation();
+  const language = i18n.resolvedLanguage || i18n.language || "en";
+
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -194,34 +213,40 @@ export default function UnpaidCustomerOrders() {
 
       const matchesFilter =
         filter === "all" ||
-        (filter === "active" && status === "Awaiting Payment") ||
-        (filter === "expired" && status === "Expired");
+        (filter === "active" && status === "awaitingPayment") ||
+        (filter === "expired" && status === "expired");
 
       return matchesSearch && matchesFilter;
     });
   }, [unpaidOrders, search, filter, now]);
 
   const activeCount = unpaidOrders.filter(
-    (order) => getOrderStatus(order, now) === "Awaiting Payment"
+    (order) => getOrderStatus(order, now) === "awaitingPayment"
   ).length;
 
   const expiredCount = unpaidOrders.filter(
-    (order) => getOrderStatus(order, now) === "Expired"
+    (order) => getOrderStatus(order, now) === "expired"
   ).length;
 
   const totalUnpaidAmount = unpaidOrders
-    .filter((order) => getOrderStatus(order, now) === "Awaiting Payment")
+    .filter((order) => getOrderStatus(order, now) === "awaitingPayment")
     .reduce((total, order) => total + Number(order.totalAmount || 0), 0);
+
+  const displayDate = (value) => formatDate(value, language);
+  const displayCurrency = (value) => formatCurrency(value, language);
+
+  const filters = [
+    { value: "all", label: t("unpaidOrders.filters.all") },
+    { value: "active", label: t("unpaidOrders.filters.active") },
+    { value: "expired", label: t("unpaidOrders.filters.expired") },
+  ];
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 md:p-6">
       <div className="mx-auto max-w-7xl space-y-6">
-
         {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            
-          </div>
+          <div />
 
           <button
             type="button"
@@ -233,7 +258,7 @@ export default function UnpaidCustomerOrders() {
               size={16}
               className={refreshing ? "animate-spin" : ""}
             />
-            Refresh
+            {t("unpaidOrders.actions.refresh")}
           </button>
         </div>
 
@@ -242,7 +267,11 @@ export default function UnpaidCustomerOrders() {
           <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             <AlertCircle size={19} />
             <span className="flex-1">{error}</span>
-            <button type="button" onClick={() => setError("")}>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              aria-label={t("unpaidOrders.actions.dismiss")}
+            >
               <X size={17} />
             </button>
           </div>
@@ -252,7 +281,9 @@ export default function UnpaidCustomerOrders() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Unpaid Orders</p>
+              <p className="text-sm text-slate-500">
+                {t("unpaidOrders.summary.unpaidOrders")}
+              </p>
               <FileText size={22} className="text-slate-500" />
             </div>
             <p className="mt-3 text-3xl font-bold text-slate-800">
@@ -262,7 +293,9 @@ export default function UnpaidCustomerOrders() {
 
           <div className="rounded-xl border border-amber-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Awaiting Payment</p>
+              <p className="text-sm text-slate-500">
+                {t("unpaidOrders.summary.awaitingPayment")}
+              </p>
               <Clock size={22} className="text-amber-500" />
             </div>
             <p className="mt-3 text-3xl font-bold text-amber-600">
@@ -272,7 +305,9 @@ export default function UnpaidCustomerOrders() {
 
           <div className="rounded-xl border border-red-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Expired Orders</p>
+              <p className="text-sm text-slate-500">
+                {t("unpaidOrders.summary.expiredOrders")}
+              </p>
               <AlertCircle size={22} className="text-red-500" />
             </div>
             <p className="mt-3 text-3xl font-bold text-red-600">
@@ -284,10 +319,10 @@ export default function UnpaidCustomerOrders() {
         {/* Total amount */}
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-5">
           <p className="text-sm font-medium text-blue-700">
-            Total Amount Awaiting Payment
+            {t("unpaidOrders.summary.totalAwaitingPayment")}
           </p>
           <p className="mt-2 text-2xl font-bold text-blue-800">
-            {formatCurrency(totalUnpaidAmount)}
+            {displayCurrency(totalUnpaidAmount)}
           </p>
         </div>
 
@@ -303,17 +338,13 @@ export default function UnpaidCustomerOrders() {
                 type="text"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search order number or customer..."
+                placeholder={t("unpaidOrders.searchPlaceholder")}
                 className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {[
-                ["all", "All Unpaid Orders"],
-                ["active", "Awaiting Payment"],
-                ["expired", "Expired"],
-              ].map(([value, label]) => (
+              {filters.map(({ value, label }) => (
                 <button
                   key={value}
                   type="button"
@@ -336,9 +367,12 @@ export default function UnpaidCustomerOrders() {
           {loading ? (
             <div className="flex min-h-60 items-center justify-center">
               <div className="text-center">
-                <RefreshCw size={28} className="mx-auto animate-spin text-blue-600" />
+                <RefreshCw
+                  size={28}
+                  className="mx-auto animate-spin text-blue-600"
+                />
                 <p className="mt-3 text-sm text-slate-500">
-                  Loading unpaid orders...
+                  {t("unpaidOrders.loading")}
                 </p>
               </div>
             </div>
@@ -346,10 +380,10 @@ export default function UnpaidCustomerOrders() {
             <div className="flex min-h-60 flex-col items-center justify-center px-4 text-center">
               <CheckCircle size={40} className="text-emerald-400" />
               <h3 className="mt-3 font-semibold text-slate-700">
-                No unpaid orders found
+                {t("unpaidOrders.empty.title")}
               </h3>
               <p className="mt-1 text-sm text-slate-500">
-                There are no orders matching the selected filter.
+                {t("unpaidOrders.empty.description")}
               </p>
             </div>
           ) : (
@@ -357,14 +391,30 @@ export default function UnpaidCustomerOrders() {
               <table className="w-full min-w-[1050px] text-left text-sm">
                 <thead className="bg-slate-100 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-5 py-4">Order Number</th>
-                    <th className="px-5 py-4">Customer</th>
-                    <th className="px-5 py-4">Order Date</th>
-                    <th className="px-5 py-4">Items</th>
-                    <th className="px-5 py-4">Total Amount</th>
-                    <th className="px-5 py-4">Payment Countdown</th>
-                    <th className="px-5 py-4">Status</th>
-                    <th className="px-5 py-4 text-right">Action</th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.orderNumber")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.customer")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.orderDate")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.items")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.totalAmount")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.paymentCountdown")}
+                    </th>
+                    <th className="px-5 py-4">
+                      {t("unpaidOrders.table.status")}
+                    </th>
+                    <th className="px-5 py-4 text-right">
+                      {t("unpaidOrders.table.action")}
+                    </th>
                   </tr>
                 </thead>
 
@@ -373,7 +423,7 @@ export default function UnpaidCustomerOrders() {
                     const orderId = getOrderId(order);
                     const status = getOrderStatus(order, now);
                     const remaining = getRemainingMilliseconds(order, now);
-                    const expired = status === "Expired";
+                    const expired = status === "expired";
 
                     return (
                       <tr key={orderId} className="hover:bg-slate-50">
@@ -396,7 +446,7 @@ export default function UnpaidCustomerOrders() {
                         </td>
 
                         <td className="px-5 py-4 text-slate-600">
-                          {formatDate(order.createdAt)}
+                          {displayDate(order.createdAt)}
                         </td>
 
                         <td className="px-5 py-4 text-slate-600">
@@ -404,23 +454,28 @@ export default function UnpaidCustomerOrders() {
                         </td>
 
                         <td className="px-5 py-4 font-semibold text-slate-700">
-                          {formatCurrency(order.totalAmount)}
+                          {displayCurrency(order.totalAmount)}
                         </td>
 
                         <td className="px-5 py-4">
-                          <div className={`inline-flex items-center gap-2 font-mono font-bold ${
-                            expired ? "text-red-600" : "text-amber-700"
-                          }`}>
+                          <div
+                            className={`inline-flex items-center gap-2 font-mono font-bold ${
+                              expired ? "text-red-600" : "text-amber-700"
+                            }`}
+                          >
                             <Hourglass size={16} />
-                            {expired ? "00:00:00" : formatCountdown(remaining)}
+                            {expired
+                              ? "00:00:00"
+                              : formatCountdown(remaining)}
                           </div>
                           <p className="mt-1 text-xs text-slate-400">
-                            Deadline: {formatDate(order.paymentDeadline)}
+                            {t("unpaidOrders.table.deadline")}:{" "}
+                            {displayDate(order.paymentDeadline)}
                           </p>
                         </td>
 
                         <td className="px-5 py-4">
-                          <StatusBadge status={status} />
+                          <StatusBadge status={status} t={t} />
                         </td>
 
                         <td className="px-5 py-4 text-right">
@@ -430,7 +485,7 @@ export default function UnpaidCustomerOrders() {
                             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                           >
                             <Package size={15} />
-                            View Details
+                            {t("unpaidOrders.actions.viewDetails")}
                           </button>
                         </td>
                       </tr>
@@ -455,7 +510,7 @@ export default function UnpaidCustomerOrders() {
               <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-5 py-4">
                 <div>
                   <h2 className="text-lg font-bold text-slate-800">
-                    Unpaid Order Details
+                    {t("unpaidOrders.modal.title")}
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
                     {selectedOrder.orderNumber || getOrderId(selectedOrder)}
@@ -465,6 +520,7 @@ export default function UnpaidCustomerOrders() {
                   type="button"
                   onClick={() => setSelectedOrder(null)}
                   className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                  aria-label={t("unpaidOrders.actions.close")}
                 >
                   <X size={20} />
                 </button>
@@ -475,7 +531,7 @@ export default function UnpaidCustomerOrders() {
                   <div className="rounded-lg bg-slate-50 p-4">
                     <div className="flex items-center gap-2 text-sm text-slate-500">
                       <User size={16} />
-                      Customer
+                      {t("unpaidOrders.modal.customer")}
                     </div>
                     <p className="mt-2 font-semibold text-slate-800">
                       {selectedOrder.customerName || "-"}
@@ -488,43 +544,57 @@ export default function UnpaidCustomerOrders() {
                   <div className="rounded-lg bg-slate-50 p-4">
                     <div className="flex items-center gap-2 text-sm text-slate-500">
                       <CalendarDays size={16} />
-                      Order Date
+                      {t("unpaidOrders.modal.orderDate")}
                     </div>
                     <p className="mt-2 font-semibold text-slate-800">
-                      {formatDate(selectedOrder.createdAt)}
+                      {displayDate(selectedOrder.createdAt)}
                     </p>
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
                   <p className="text-sm font-semibold text-amber-800">
-                    Payment Countdown
+                    {t("unpaidOrders.modal.paymentCountdown")}
                   </p>
                   <p className="mt-2 font-mono text-2xl font-bold text-amber-700">
-                    {getOrderStatus(selectedOrder, now) === "Expired"
+                    {getOrderStatus(selectedOrder, now) === "expired"
                       ? "00:00:00"
-                      : formatCountdown(getRemainingMilliseconds(selectedOrder, now))}
+                      : formatCountdown(
+                          getRemainingMilliseconds(selectedOrder, now)
+                        )}
                   </p>
                   <p className="mt-1 text-xs text-amber-700">
-                    Payment deadline: {formatDate(selectedOrder.paymentDeadline)}
+                    {t("unpaidOrders.modal.paymentDeadline")}:{" "}
+                    {displayDate(selectedOrder.paymentDeadline)}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="font-semibold text-slate-800">
-                    Ordered Items
+                    {t("unpaidOrders.modal.orderedItems")}
                   </h3>
-                  <StatusBadge status={getOrderStatus(selectedOrder, now)} />
+                  <StatusBadge
+                    status={getOrderStatus(selectedOrder, now)}
+                    t={t}
+                  />
                 </div>
 
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
                   <table className="w-full min-w-[500px] text-sm">
                     <thead className="bg-slate-100 text-xs uppercase text-slate-500">
                       <tr>
-                        <th className="px-4 py-3 text-left">Item</th>
-                        <th className="px-4 py-3 text-right">Quantity</th>
-                        <th className="px-4 py-3 text-right">Selling Price</th>
-                        <th className="px-4 py-3 text-right">Total</th>
+                        <th className="px-4 py-3 text-left">
+                          {t("unpaidOrders.modal.item")}
+                        </th>
+                        <th className="px-4 py-3 text-right">
+                          {t("unpaidOrders.modal.quantity")}
+                        </th>
+                        <th className="px-4 py-3 text-right">
+                          {t("unpaidOrders.modal.sellingPrice")}
+                        </th>
+                        <th className="px-4 py-3 text-right">
+                          {t("unpaidOrders.modal.total")}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -535,7 +605,9 @@ export default function UnpaidCustomerOrders() {
                           );
                           const quantity = Number(item.quantity || 0);
                           const lineTotal = Number(
-                            item.total ?? item.totalPrice ?? quantity * price
+                            item.total ??
+                              item.totalPrice ??
+                              quantity * price
                           );
 
                           return (
@@ -552,18 +624,21 @@ export default function UnpaidCustomerOrders() {
                                 {quantity}
                               </td>
                               <td className="px-4 py-3 text-right">
-                                {formatCurrency(price)}
+                                {displayCurrency(price)}
                               </td>
                               <td className="px-4 py-3 text-right font-semibold">
-                                {formatCurrency(lineTotal)}
+                                {displayCurrency(lineTotal)}
                               </td>
                             </tr>
                           );
                         })
                       ) : (
                         <tr>
-                          <td colSpan="4" className="px-4 py-5 text-center text-slate-400">
-                            No order items available.
+                          <td
+                            colSpan="4"
+                            className="px-4 py-5 text-center text-slate-400"
+                          >
+                            {t("unpaidOrders.modal.noItems")}
                           </td>
                         </tr>
                       )}
@@ -573,21 +648,27 @@ export default function UnpaidCustomerOrders() {
 
                 <div className="ml-auto max-w-sm rounded-lg bg-slate-50 p-4">
                   <div className="flex justify-between text-sm">
-                    <span className="text-slate-600">Total Amount</span>
+                    <span className="text-slate-600">
+                      {t("unpaidOrders.modal.totalAmount")}
+                    </span>
                     <span className="font-bold text-slate-800">
-                      {formatCurrency(selectedOrder.totalAmount)}
+                      {displayCurrency(selectedOrder.totalAmount)}
                     </span>
                   </div>
                   <div className="mt-2 flex justify-between text-sm">
-                    <span className="text-slate-600">Paid Amount</span>
+                    <span className="text-slate-600">
+                      {t("unpaidOrders.modal.paidAmount")}
+                    </span>
                     <span className="font-semibold text-emerald-700">
-                      {formatCurrency(selectedOrder.paidAmount)}
+                      {displayCurrency(selectedOrder.paidAmount)}
                     </span>
                   </div>
                   <div className="mt-2 flex justify-between text-sm">
-                    <span className="text-slate-600">Balance</span>
+                    <span className="text-slate-600">
+                      {t("unpaidOrders.modal.balance")}
+                    </span>
                     <span className="font-semibold text-red-600">
-                      {formatCurrency(selectedOrder.balanceAmount)}
+                      {displayCurrency(selectedOrder.balanceAmount)}
                     </span>
                   </div>
                 </div>
@@ -598,7 +679,7 @@ export default function UnpaidCustomerOrders() {
                     onClick={() => setSelectedOrder(null)}
                     className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
                   >
-                    Close
+                    {t("unpaidOrders.actions.close")}
                   </button>
                 </div>
               </div>

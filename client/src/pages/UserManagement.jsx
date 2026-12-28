@@ -62,7 +62,7 @@ export default function UserManagement() {
     },
     {
       value: "customer",
-      label: "Customer",
+      label: t("userManagement.roles.customer"),
     },
   ];
 
@@ -176,7 +176,7 @@ export default function UserManagement() {
     }
 
     if (form.role === "customer" && !form.customerId) {
-      setError("Please select a customer.");
+      setError(t("userManagement.errors.customerRequired"));
       return;
     }
 
@@ -205,7 +205,7 @@ export default function UserManagement() {
         const userId = getUserId(editingUser);
 
         if (!userId) {
-          throw new Error("User ID is missing.");
+          throw new Error(t("userManagement.errors.userIdMissing"));
         }
 
         await api.put(`/api/users/${userId}`, payload);
@@ -237,7 +237,7 @@ export default function UserManagement() {
     const userId = getUserId(user);
 
     if (!userId) {
-      alert("Unable to update status: User ID is missing.");
+      alert(t("userManagement.errors.statusUserIdMissing"));
       return;
     }
 
@@ -272,14 +272,17 @@ export default function UserManagement() {
     const userId = getUserId(user);
 
     if (!userId) {
-      alert("Unable to delete user: User ID is missing.");
+      alert(t("userManagement.errors.deleteUserIdMissing"));
       console.error("User record has no ID:", user);
       return;
     }
 
     const confirmed = window.confirm(
       t("userManagement.confirm.delete", {
-        name: user.name || user.email || "this user",
+        name:
+          user.name ||
+          user.email ||
+          t("userManagement.confirm.thisUser"),
       })
     );
 
@@ -341,7 +344,7 @@ export default function UserManagement() {
     <div className="p-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div></div>
+        <div />
 
         <div className="flex gap-2">
           <button
@@ -439,7 +442,7 @@ export default function UserManagement() {
                   </th>
 
                   <th className="text-left p-4">
-                    Customer
+                    {t("userManagement.table.customer")}
                   </th>
 
                   <th className="text-left p-4">
@@ -645,7 +648,7 @@ export default function UserManagement() {
                   />
 
                   <p className="text-xs text-gray-500 mt-1">
-                    Minimum 6 characters.
+                    {t("userManagement.form.passwordHint")}
                   </p>
                 </div>
               )}
@@ -689,7 +692,7 @@ export default function UserManagement() {
               {form.role === "customer" && (
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    Select Customer
+                    {t("userManagement.form.selectCustomer")}
                   </label>
 
                   <select
@@ -700,7 +703,7 @@ export default function UserManagement() {
                     className="w-full border rounded-lg px-3 py-2"
                   >
                     <option value="">
-                      Select a customer
+                      {t("userManagement.form.chooseCustomer")}
                     </option>
 
                     {customers.map((customer) => (
@@ -718,7 +721,7 @@ export default function UserManagement() {
 
                   {customers.length === 0 && (
                     <p className="text-sm text-red-600 mt-1">
-                      No active customers found. Please create a customer first.
+                      {t("userManagement.form.noActiveCustomers")}
                     </p>
                   )}
                 </div>

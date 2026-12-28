@@ -198,7 +198,8 @@
     "balance": "库存结余",
     "reorderLevel": "补货水平",
     "status": "状态",
-    "actions": "操作"
+    "actions": "操作",
+    "unitPrice": "单价"
   },
   "status": {
     "active": "启用",
@@ -222,12 +223,15 @@
     "namePlaceholder": "请输入物品名称",
     "unit": "单位",
     "unitPlaceholder": "例如：个、盒、包",
-    "reorderLevel": "补货水平",
-    "reorderPlaceholder": "如果未设置，请留空",
     "cancel": "取消",
     "saving": "正在保存...",
     "saveChanges": "保存更改",
-    "addItem": "添加物品"
+    "addItem": "添加物品",
+    "unitPrice": "单价（卢比）",
+    "unitPricePlaceholder": "请输入单价",
+    "reorderLevel": "补货水平",
+    "reorderPlaceholder": "请输入最低库存数量",
+    "reorderHelp": "库存数量达到此水平时需要补货。如果不适用，请留空。"
   },
   "confirm": {
     "delete": "确定要删除“{{name}}”吗？",
@@ -243,7 +247,8 @@
     "reorderLevel": "请输入有效的非负补货水平。",
     "save": "无法保存物品。",
     "delete": "无法删除此物品。",
-    "status": "无法更改物品状态。"
+    "status": "无法更改物品状态。",
+    "invalidPrice": "请输入有效的非负单价。"
   }
 },
 
@@ -325,98 +330,107 @@
 },
 
 "purchaseOrders": {
-  "title": "采购订单",
-  "subtitle": "管理供应商采购订单。",
-  "create": "创建采购订单",
-  "records": "采购订单记录",
-  "orderCount": "{{count}} 个采购订单",
-  "searchPlaceholder": "搜索采购订单...",
-  "loading": "正在加载采购订单...",
-  "noOrders": "未找到采购订单。",
-  "noOrdersHint": "创建您的第一个采购订单以开始使用。",
-  "table": {
-    "orderNumber": "订单编号",
-    "supplier": "供应商",
-    "orderDate": "订单日期",
-    "totalAmount": "总金额",
-    "status": "状态",
-    "actions": "操作"
+    "create": "创建采购订单",
+    "records": "采购订单记录",
+    "orderCount": "订单总数：{{count}}",
+    "searchPlaceholder": "按订单编号、供应商或状态搜索...",
+    "loading": "正在加载采购订单...",
+    "noOrders": "未找到采购订单",
+    "noOrdersHint": "创建新的采购订单以开始使用。",
+    "noRegisteredSupplier": "未注册供应商",
+
+    "table": {
+      "orderNumber": "订单编号",
+      "supplier": "供应商",
+      "orderDate": "订单日期",
+      "totalAmount": "总金额",
+      "status": "状态",
+      "actions": "操作"
+    },
+
+    "status": {
+      "draft": "草稿",
+      "pending": "待处理",
+      "partiallyReceived": "部分收货",
+      "completed": "已完成",
+      "cancelled": "已取消",
+      "unknown": "未知"
+    },
+
+    "actions": {
+      "submit": "提交",
+      "cancel": "取消",
+      "removeItem": "删除商品"
+    },
+
+    "form": {
+      "createTitle": "创建采购订单",
+      "editTitle": "编辑采购订单",
+      "subtitle": "填写采购订单信息并选择所需商品。",
+      "supplier": "供应商",
+      "orderDate": "订单日期",
+      "expectedDeliveryDate": "预计交货日期",
+      "orderItems": "采购商品",
+      "item": "商品",
+      "quantity": "数量",
+      "lineTotal": "小计（LKR）",
+      "addItem": "添加商品",
+      "totalAmount": "总金额",
+      "saving": "正在保存...",
+      "update": "更新采购订单",
+      "saveDraft": "保存为草稿",
+      "searchItemsPlaceholder": "输入关键词搜索商品...",
+      "noItemsFound": "未找到商品。",
+      "alreadySelected": "已选择"
+    },
+
+    "view": {
+      "title": "采购订单详情",
+      "supplier": "供应商",
+      "status": "状态",
+      "orderDate": "订单日期",
+      "expectedDeliveryDate": "预计交货日期",
+      "orderedItems": "已订购商品",
+      "item": "商品",
+      "quantity": "数量",
+      "noItems": "未找到商品。"
+    },
+
+    "pagination": {
+      "showing": "显示",
+      "rowsPerPage": "每页行数",
+      "previous": "上一页",
+      "next": "下一页"
+    },
+
+    "warnings": {
+      "draftOnly": "只有草稿状态的采购订单可以编辑。",
+      "noItems": "目前没有可用的商品。请先添加或启用商品。"
+    },
+
+    "validation": {
+      "addAtLeastOneItem": "请至少添加一个采购商品。",
+      "selectEveryItem": "请为每个订单明细选择商品。",
+      "duplicateItems": "请删除重复商品或合并其数量。",
+      "invalidQuantity": "商品数量必须大于零。",
+      "invalidUnitPrice": "所选商品的单价无效。",
+      "invalidDeliveryDate": "预计交货日期不能早于订单日期。"
+    },
+
+    "messages": {
+      "updated": "采购订单更新成功。",
+      "created": "采购订单创建成功。",
+      "confirmStatus": "确定要将订单 {{orderNumber}} 的状态更改为 {{status}} 吗？",
+      "statusUpdated": "采购订单状态更新成功。"
+    },
+
+    "errors": {
+      "load": "加载采购订单失败。",
+      "loadDetails": "加载采购订单详情失败。",
+      "save": "保存采购订单失败。",
+      "status": "更新采购订单状态失败。"
+    }
   },
-  "status": {
-    "draft": "草稿",
-    "pending": "待处理",
-    "partiallyReceived": "部分收货",
-    "completed": "已完成",
-    "cancelled": "已取消",
-    "unknown": "未知"
-  },
-  "actions": {
-    "view": "查看",
-    "edit": "编辑",
-    "submit": "提交",
-    "cancel": "取消订单",
-    "removeItem": "移除物品",
-    "refresh": "刷新"
-  },
-  "pagination": {
-    "showing": "显示第 {{from}}–{{to}} 项，共 {{total}} 个采购订单",
-    "rowsPerPage": "每页行数：",
-    "previous": "上一页",
-    "next": "下一页"
-  },
-  "form": {
-    "createTitle": "创建采购订单",
-    "editTitle": "编辑采购订单",
-    "subtitle": "请输入供应商和订单物品详情。",
-    "supplier": "供应商 *",
-    "selectSupplier": "选择供应商",
-    "orderDate": "订单日期 *",
-    "expectedDeliveryDate": "预计交货日期",
-    "orderItems": "订单物品",
-    "item": "物品 *",
-    "selectItem": "选择物品",
-    "quantity": "数量 *",
-    "unitPrice": "单价（LKR）*",
-    "lineTotal": "小计",
-    "total": "采购订单总额",
-    "close": "关闭",
-    "saving": "正在保存...",
-    "update": "更新采购订单",
-    "saveDraft": "保存为草稿"
-  },
-  "view": {
-    "title": "采购订单详情",
-    "supplier": "供应商",
-    "status": "状态",
-    "orderDate": "订单日期",
-    "expectedDeliveryDate": "预计交货日期",
-    "orderedItems": "已订购物品",
-    "item": "物品",
-    "quantity": "数量",
-    "unitPrice": "单价",
-    "total": "总计",
-    "noItems": "未找到订单物品。",
-    "totalAmount": "总金额",
-    "close": "关闭"
-  },
-  "messages": {
-    "created": "采购订单创建成功。",
-    "updated": "采购订单更新成功。",
-    "statusUpdated": "采购订单状态更新成功。",
-    "confirmStatus": "确定要将订单 {{orderNumber}} 的状态更改为 {{status}} 吗？"
-  },
-  "warnings": {
-    "noSuppliers": "未找到启用的供应商。请先添加或启用供应商。",
-    "noItems": "未找到启用的库存物品。请先添加或启用物品。",
-    "draftOnly": "只有草稿状态的采购订单可以编辑。"
-  },
-  "errors": {
-    "load": "无法加载采购订单信息。",
-    "loadDetails": "无法加载采购订单详情。",
-    "save": "无法保存采购订单。请检查浏览器控制台以了解详情。",
-    "status": "无法更新采购订单状态。"
-  }
-},
 
 "goodsReceiving": {
   "title": "货物接收",
@@ -736,26 +750,34 @@
 },
 
 "warehouseDashboard": {
-  "totalItems": "物品总数",
-  "inStock": "有库存",
-  "lowStock": "低库存",
-  "reorderLevelReached": "已达到补货水平",
-  "outOfStock": "缺货",
-  "openingStock": "期初库存",
-  "stockReceived": "入库数量",
-  "stockIssued": "出库数量",
-  "currentStock": "当前库存",
-  "inventorySummary": "库存汇总",
-  "stockOverview": "库存概览",
-  "refresh": "刷新",
-  "loading": "正在加载仓库仪表板...",
-  "loadError": "无法加载仓库仪表板数据。",
-  "analytics": "仓库数据分析",
-  "inventoryStatusChart": "库存状态分布",
-  "stockMovementChart": "库存概览比较",
-  "topStockItems": "当前库存量最高的 6 种物品",
-  "noStockItems": "暂无库存物品"
-},
+    "loading": "正在加载仓库仪表板...",
+    "refresh": "刷新",
+    "loadError": "加载仓库仪表板数据失败。",
+    "inventorySummary": "库存汇总",
+    "totalItems": "物品总数",
+    "inStock": "有库存",
+    "lowStock": "库存不足",
+    "reorderLevelReached": "已达到补货水平",
+    "outOfStock": "缺货",
+    "stockOverview": "库存概览",
+    "openingStock": "期初库存",
+    "stockReceived": "入库数量",
+    "stockIssued": "出库数量",
+    "currentStock": "当前库存",
+    "analytics": "仓库数据分析",
+    "inventoryStatusChart": "库存状态图表",
+    "stockMovementChart": "库存变动图表",
+    "topStockItems": "库存数量最多的物品",
+    "noStockItems": "暂无库存物品",
+    "recentActivities": "最近仓库活动",
+    "noRecentActivities": "暂无最近仓库活动",
+    "activity": "活动类型",
+    "reference": "参考编号",
+    "date": "日期",
+    "customerSupplier": "客户 / 供应商",
+    "receiving": "入库",
+    "issuing": "出库"
+  },
 
 "warehouseItems": {
   "addNewItem": "添加新物品",
@@ -1278,67 +1300,82 @@
 },
 
 "userManagement": {
-  "refresh": "刷新",
-  "addUser": "添加用户",
-  "searchPlaceholder": "搜索用户...",
-  "loading": "正在加载用户...",
-  "empty": "未找到用户。",
-  "statistics": {
-    "totalUsers": "用户总数",
-    "activeUsers": "启用用户",
-    "inactiveUsers": "停用用户"
+    "refresh": "刷新",
+    "addUser": "添加用户",
+    "loading": "正在加载用户...",
+    "searchPlaceholder": "按姓名、电子邮件、角色或部门搜索...",
+    "empty": "未找到用户。",
+    "roles": {
+      "superAdmin": "超级管理员",
+      "stationeryAdmin": "文具管理员",
+      "warehouseAdmin": "仓库管理员",
+      "receiptingAdmin": "收款管理员",
+      "department": "部门用户",
+      "customer": "客户"
+    },
+    "statistics": {
+      "totalUsers": "用户总数",
+      "activeUsers": "启用用户",
+      "inactiveUsers": "停用用户"
+    },
+    "table": {
+      "user": "用户",
+      "role": "角色",
+      "department": "部门",
+      "customer": "客户",
+      "status": "状态",
+      "actions": "操作"
+    },
+    "status": {
+      "active": "已启用",
+      "inactive": "已停用"
+    },
+    "actions": {
+      "editUser": "编辑用户",
+      "delete": "删除"
+    },
+    "form": {
+      "createTitle": "创建新用户",
+      "editTitle": "编辑用户",
+      "close": "关闭",
+      "fullName": "姓名",
+      "email": "电子邮件地址",
+      "temporaryPassword": "临时密码",
+      "passwordHint": "密码至少需要 6 个字符。",
+      "userRole": "用户角色",
+      "selectCustomer": "选择客户",
+      "chooseCustomer": "请选择客户",
+      "noActiveCustomers": "未找到启用的客户。请先创建客户。",
+      "departmentName": "部门名称",
+      "departmentPlaceholder": "输入部门名称",
+      "cancel": "取消",
+      "saving": "正在保存...",
+      "updateUser": "更新用户",
+      "createUser": "创建用户"
+    },
+    "errors": {
+      "loadFailed": "加载用户失败。",
+      "requiredFields": "请输入用户姓名和电子邮件地址。",
+      "passwordRequired": "请输入密码。",
+      "passwordLength": "密码至少需要包含 6 个字符。",
+      "customerRequired": "请选择一个客户。",
+      "userIdMissing": "缺少用户 ID。",
+      "saveFailed": "保存用户失败。",
+      "statusUserIdMissing": "无法更新状态：缺少用户 ID。",
+      "statusUpdateFailed": "更新用户状态失败。",
+      "deleteUserIdMissing": "无法删除用户：缺少用户 ID。",
+      "delete": "删除用户失败。"
+    },
+    "confirm": {
+      "activate": "确定要启用此用户吗？",
+      "deactivate": "确定要停用此用户吗？",
+      "delete": "确定要删除 {{name}} 吗？",
+      "thisUser": "此用户"
+    },
+    "messages": {
+      "deleted": "用户已成功删除。"
+    }
   },
-  "table": {
-    "user": "用户",
-    "role": "角色",
-    "department": "部门",
-    "status": "状态",
-    "actions": "操作"
-  },
-  "roles": {
-    "superAdmin": "超级管理员",
-    "stationeryAdmin": "文具管理员",
-    "warehouseAdmin": "仓库管理员",
-    "receiptingAdmin": "收据管理员",
-    "department": "部门用户"
-  },
-  "status": {
-    "active": "启用",
-    "inactive": "停用"
-  },
-  "actions": {
-    "editUser": "编辑用户",
-    "activate": "启用",
-    "deactivate": "停用"
-  },
-  "form": {
-    "editTitle": "编辑用户",
-    "createTitle": "创建新用户",
-    "close": "关闭",
-    "fullName": "姓名",
-    "email": "电子邮箱地址",
-    "temporaryPassword": "临时密码",
-    "userRole": "用户角色",
-    "departmentName": "部门名称",
-    "departmentPlaceholder": "输入部门名称",
-    "cancel": "取消",
-    "saving": "正在保存...",
-    "updateUser": "更新用户",
-    "createUser": "创建用户"
-  },
-  "confirm": {
-    "activate": "确定要启用此用户账户吗？",
-    "deactivate": "确定要停用此用户账户吗？"
-  },
-  "errors": {
-    "loadFailed": "无法加载用户信息。",
-    "requiredFields": "请输入用户姓名和电子邮箱地址。",
-    "passwordRequired": "请输入临时密码。",
-    "passwordLength": "临时密码必须至少包含 6 个字符。",
-    "saveFailed": "无法保存用户信息。",
-    "statusUpdateFailed": "无法更新用户状态。"
-  }
-},
 
 "changePassword": {
   "title": "更新您的账户密码。",
@@ -1820,5 +1857,179 @@
   "enterRejectionReason": "请输入拒绝原因。",
   "rejectSuccess": "付款已成功拒绝。",
   "rejectError": "拒绝付款失败。"
-}
+},
+"customerOrders": {
+    "actions": {
+      "refresh": "刷新",
+      "viewOrder": "查看订单",
+      "processing": "处理中...",
+      "approve": "批准",
+      "issue": "发放",
+      "completed": "已完成",
+      "approveOrder": "批准订单",
+      "issueOrder": "发放订单",
+      "close": "关闭",
+      "printInvoice": "打印发票",
+      "closeInvoice": "关闭发票"
+    },
+    "summary": {
+      "total": "订单总数",
+      "pending": "待审批",
+      "approved": "已批准",
+      "issued": "已发放"
+    },
+    "status": {
+      "pending": "待审批",
+      "approved": "已批准",
+      "issued": "已发放"
+    },
+    "filters": {
+      "all": "所有订单",
+      "pending": "待审批",
+      "approved": "已批准",
+      "issued": "已发放"
+    },
+    "searchPlaceholder": "搜索订单编号或客户...",
+    "table": {
+      "orderNumber": "订单编号",
+      "customer": "客户",
+      "orderDate": "订单日期",
+      "items": "商品数量",
+      "totalAmount": "订单总金额",
+      "status": "状态",
+      "action": "操作"
+    },
+    "details": {
+      "title": "订单详情",
+      "customer": "客户",
+      "orderDate": "订单日期",
+      "orderedItems": "订购商品",
+      "item": "商品",
+      "quantity": "数量",
+      "unitPrice": "单价",
+      "total": "总计"
+    },
+    "messages": {
+      "loading": "正在加载客户订单...",
+      "noOrders": "未找到订单",
+      "noOrdersDescription": "没有符合搜索条件或所选筛选条件的客户订单。",
+      "noOrderItems": "没有可用的订单商品。"
+    },
+    "stock": {
+      "title": "库存信息",
+      "description": "仓库批准订单时才会预留库存。发放订单时不得再次扣减库存。"
+    },
+    "errors": {
+      "invalidResponse": "服务器返回的客户订单数据无效。",
+      "loadFailed": "加载客户订单失败，请重试。",
+      "missingOrderId": "缺少订单编号。",
+      "paymentNotVerified": "该订单尚未完成付款验证，因此无法批准。",
+      "approveFailed": "批准订单失败。",
+      "issueFailed": "发放订单失败。"
+    },
+    "success": {
+      "approved": "订单 {{orderNumber}} 已成功批准。",
+      "issued": "订单 {{orderNumber}} 已成功发放。"
+    },
+    "confirm": {
+      "approve": "确定要批准订单 {{orderNumber}} 吗？",
+      "issue": "确定要发放订单 {{orderNumber}} 吗？"
+    },
+    "invoice": {
+      "deliveryStub": "交货存根",
+      "customerAcknowledgement": "客户签收确认",
+      "orderNo": "订单编号",
+      "date": "日期",
+      "customer": "客户",
+      "customerId": "客户编号",
+      "totalAmount": "总金额",
+      "paidAmount": "已付款金额",
+      "balance": "余额",
+      "customerSignature": "客户签名",
+      "receivedDate": "收货日期",
+      "keepAcknowledgement": "请妥善保留此签收凭证。",
+      "companyAddress": "公司名称 / 地址",
+      "telephone": "电话",
+      "email": "电子邮箱",
+      "invoice": "发票",
+      "originalDuplicate": "正本 / 副本",
+      "orderNumber": "订单编号",
+      "orderDate": "订单日期",
+      "approvedDate": "批准日期",
+      "customerDetails": "客户资料",
+      "customerName": "客户名称",
+      "contactNumber": "联系电话",
+      "address": "地址",
+      "orderDetails": "订单明细",
+      "no": "序号",
+      "description": "商品说明",
+      "quantityShort": "数量",
+      "unitPrice": "单价",
+      "amount": "金额",
+      "remarks": "备注",
+      "balanceAmount": "未付余额",
+      "preparedBy": "制单人",
+      "authorizedSignature": "授权签名",
+      "thankYou": "感谢您的惠顾。",
+      "approvedOrderInvoice": "已批准订单发票",
+      "printingInstructions": "打印说明：",
+      "printingDescription": "请将两联无碳复写纸放入打印机，正本放在上方，副本放在下方。只需打印一次，内容便会自动复写到第二联。"
+    }
+  },
+  "unpaidOrders": {
+    "actions": {
+      "refresh": "刷新",
+      "dismiss": "关闭提示",
+      "viewDetails": "查看详情",
+      "close": "关闭"
+    },
+    "summary": {
+      "unpaidOrders": "未付款订单",
+      "awaitingPayment": "等待付款",
+      "expiredOrders": "已过期订单",
+      "totalAwaitingPayment": "待付款总金额"
+    },
+    "filters": {
+      "all": "所有未付款订单",
+      "active": "等待付款",
+      "expired": "已过期"
+    },
+    "searchPlaceholder": "搜索订单编号或客户...",
+    "loading": "正在加载未付款订单...",
+    "empty": {
+      "title": "未找到未付款订单",
+      "description": "没有符合所选筛选条件的订单。"
+    },
+    "table": {
+      "orderNumber": "订单编号",
+      "customer": "客户",
+      "orderDate": "订单日期",
+      "items": "商品数量",
+      "totalAmount": "总金额",
+      "paymentCountdown": "付款倒计时",
+      "status": "状态",
+      "action": "操作",
+      "deadline": "付款截止时间"
+    },
+    "status": {
+      "expired": "已过期",
+      "awaitingPayment": "等待付款"
+    },
+    "modal": {
+      "title": "未付款订单详情",
+      "customer": "客户",
+      "orderDate": "订单日期",
+      "paymentCountdown": "付款倒计时",
+      "paymentDeadline": "付款截止时间",
+      "orderedItems": "订购商品",
+      "item": "商品",
+      "quantity": "数量",
+      "sellingPrice": "销售价格",
+      "total": "总计",
+      "noItems": "没有可用的订单商品。",
+      "totalAmount": "总金额",
+      "paidAmount": "已付款金额",
+      "balance": "未付余额"
+    }
+  }
 }

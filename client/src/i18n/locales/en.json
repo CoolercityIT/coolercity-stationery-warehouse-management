@@ -196,7 +196,8 @@
       "balance": "Balance",
       "reorderLevel": "Reorder Level",
       "status": "Status",
-      "actions": "Actions"
+      "actions": "Actions",
+      "unitPrice": "Unit Price"
     },
     "status": {
       "active": "Active",
@@ -221,11 +222,14 @@
       "unit": "Unit",
       "unitPlaceholder": "e.g. Nos, Box, Pack",
       "reorderLevel": "Reorder Level",
-      "reorderPlaceholder": "Leave blank if not set",
       "cancel": "Cancel",
       "saving": "Saving...",
       "saveChanges": "Save Changes",
-      "addItem": "Add Item"
+      "addItem": "Add Item",
+      "unitPrice": "Unit Price (Rs.)",
+      "unitPricePlaceholder": "Enter unit price",
+      "reorderPlaceholder": "Enter minimum stock level",
+      "reorderHelp": "Minimum stock quantity before a reorder is required. Leave blank if not applicable."
     },
     "confirm": {
       "delete": "Are you sure you want to delete \"{{name}}\"?",
@@ -241,7 +245,8 @@
       "reorderLevel": "Enter a valid non-negative reorder level.",
       "save": "Unable to save the item.",
       "delete": "Unable to delete this item.",
-      "status": "Unable to change item status."
+      "status": "Unable to change item status.",
+      "invalidPrice": "Please enter a valid non-negative unit price."
     }
   },
 
@@ -322,98 +327,107 @@
   },
 
   "purchaseOrders": {
-  "title": "Purchase Orders",
-  "subtitle": "Manage supplier purchase orders.",
-  "create": "Create Purchase Order",
-  "records": "Purchase Order Records",
-  "orderCount": "{{count}} purchase order(s)",
-  "searchPlaceholder": "Search orders...",
-  "loading": "Loading purchase orders...",
-  "noOrders": "No purchase orders found.",
-  "noOrdersHint": "Create your first purchase order to get started.",
-  "table": {
-    "orderNumber": "Order Number",
-    "supplier": "Supplier",
-    "orderDate": "Order Date",
-    "totalAmount": "Total Amount",
-    "status": "Status",
-    "actions": "Actions"
+    "create": "Create Purchase Order",
+    "records": "Purchase Order Records",
+    "orderCount": "Total Orders: {{count}}",
+    "searchPlaceholder": "Search by order number, supplier or status...",
+    "loading": "Loading purchase orders...",
+    "noOrders": "No purchase orders found",
+    "noOrdersHint": "Create a new purchase order to get started.",
+    "noRegisteredSupplier": "No Registered Supplier",
+
+    "table": {
+      "orderNumber": "Order Number",
+      "supplier": "Supplier",
+      "orderDate": "Order Date",
+      "totalAmount": "Total Amount",
+      "status": "Status",
+      "actions": "Actions"
+    },
+
+    "status": {
+      "draft": "Draft",
+      "pending": "Pending",
+      "partiallyReceived": "Partially Received",
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "unknown": "Unknown"
+    },
+
+    "actions": {
+      "submit": "Submit",
+      "cancel": "Cancel",
+      "removeItem": "Remove Item"
+    },
+
+    "form": {
+      "createTitle": "Create Purchase Order",
+      "editTitle": "Edit Purchase Order",
+      "subtitle": "Enter purchase order information and select the required items.",
+      "supplier": "Supplier",
+      "orderDate": "Order Date",
+      "expectedDeliveryDate": "Expected Delivery Date",
+      "orderItems": "Order Items",
+      "item": "Item",
+      "quantity": "Quantity",
+      "lineTotal": "Line Total (LKR)",
+      "addItem": "Add Item",
+      "totalAmount": "Total Amount",
+      "saving": "Saving...",
+      "update": "Update Purchase Order",
+      "saveDraft": "Save as Draft",
+      "searchItemsPlaceholder": "Type to search items...",
+      "noItemsFound": "No items found.",
+      "alreadySelected": "Already selected"
+    },
+
+    "view": {
+      "title": "Purchase Order Details",
+      "supplier": "Supplier",
+      "status": "Status",
+      "orderDate": "Order Date",
+      "expectedDeliveryDate": "Expected Delivery Date",
+      "orderedItems": "Ordered Items",
+      "item": "Item",
+      "quantity": "Quantity",
+      "noItems": "No items found."
+    },
+
+    "pagination": {
+      "showing": "Showing",
+      "rowsPerPage": "Rows per page",
+      "previous": "Previous",
+      "next": "Next"
+    },
+
+    "warnings": {
+      "draftOnly": "Only draft purchase orders can be edited.",
+      "noItems": "No active items are available. Please add or activate items first."
+    },
+
+    "validation": {
+      "addAtLeastOneItem": "Please add at least one order item.",
+      "selectEveryItem": "Please select an item for every order line.",
+      "duplicateItems": "Please remove duplicate items or combine their quantities.",
+      "invalidQuantity": "Item quantity must be greater than zero.",
+      "invalidUnitPrice": "Selected item has an invalid unit price.",
+      "invalidDeliveryDate": "Expected delivery date cannot be earlier than the order date."
+    },
+
+    "messages": {
+      "updated": "Purchase order updated successfully.",
+      "created": "Purchase order created successfully.",
+      "confirmStatus": "Are you sure you want to change order {{orderNumber}} to {{status}}?",
+      "statusUpdated": "Purchase order status updated successfully."
+    },
+
+    "errors": {
+      "load": "Failed to load purchase orders.",
+      "loadDetails": "Failed to load purchase order details.",
+      "save": "Failed to save purchase order.",
+      "status": "Failed to update purchase order status."
+    }
   },
-  "status": {
-    "draft": "Draft",
-    "pending": "Pending",
-    "partiallyReceived": "Partially Received",
-    "completed": "Completed",
-    "cancelled": "Cancelled",
-    "unknown": "Unknown"
-  },
-  "actions": {
-    "view": "View",
-    "edit": "Edit",
-    "submit": "Submit",
-    "cancel": "Cancel order",
-    "removeItem": "Remove item",
-    "refresh": "Refresh"
-  },
-  "pagination": {
-    "showing": "Showing {{from}}–{{to}} of {{total}} purchase orders",
-    "rowsPerPage": "Rows per page:",
-    "previous": "Previous",
-    "next": "Next"
-  },
-  "form": {
-    "createTitle": "Create Purchase Order",
-    "editTitle": "Edit Purchase Order",
-    "subtitle": "Enter supplier and order item details.",
-    "supplier": "Supplier *",
-    "selectSupplier": "Select supplier",
-    "orderDate": "Order Date *",
-    "expectedDeliveryDate": "Expected Delivery Date",
-    "orderItems": "Order Items",
-    "item": "Item *",
-    "selectItem": "Select item",
-    "quantity": "Quantity *",
-    "unitPrice": "Unit Price (LKR) *",
-    "lineTotal": "Line Total",
-    "total": "Purchase Order Total",
-    "close": "Close",
-    "saving": "Saving...",
-    "update": "Update Purchase Order",
-    "saveDraft": "Save as Draft"
-  },
-  "view": {
-    "title": "Purchase Order Details",
-    "supplier": "Supplier",
-    "status": "Status",
-    "orderDate": "Order Date",
-    "expectedDeliveryDate": "Expected Delivery Date",
-    "orderedItems": "Ordered Items",
-    "item": "Item",
-    "quantity": "Quantity",
-    "unitPrice": "Unit Price",
-    "total": "Total",
-    "noItems": "No order items found.",
-    "totalAmount": "Total Amount",
-    "close": "Close"
-  },
-  "messages": {
-    "created": "Purchase order created successfully.",
-    "updated": "Purchase order updated successfully.",
-    "statusUpdated": "Purchase order status updated successfully.",
-    "confirmStatus": "Are you sure you want to change {{orderNumber}} to {{status}}?"
-  },
-  "warnings": {
-    "noSuppliers": "No active suppliers found. Please add or activate a supplier first.",
-    "noItems": "No active inventory items found. Please add or activate items first.",
-    "draftOnly": "Only Draft purchase orders can be edited."
-  },
-  "errors": {
-    "load": "Unable to load purchase order information.",
-    "loadDetails": "Unable to load purchase order details.",
-    "save": "Unable to save purchase order. Check the browser console for details.",
-    "status": "Unable to update purchase order status."
-  }
-},
 
 "goodsReceiving": {
   "title": "Goods Receiving",
@@ -733,26 +747,34 @@
 },
 
 "warehouseDashboard": {
-  "totalItems": "Total Items",
-  "inStock": "In Stock",
-  "lowStock": "Low Stock",
-  "reorderLevelReached": "Reorder Level Reached",
-  "outOfStock": "Out of Stock",
-  "openingStock": "Opening Stock",
-  "stockReceived": "Stock Received",
-  "stockIssued": "Stock Issued",
-  "currentStock": "Current Stock",
-  "inventorySummary": "Inventory Summary",
-  "stockOverview": "Stock Overview",
-  "refresh": "Refresh",
-  "loading": "Loading warehouse dashboard...",
-  "loadError": "Unable to load warehouse dashboard data.",
-  "analytics": "Warehouse Analytics",
-  "inventoryStatusChart": "Inventory Status Distribution",
-  "stockMovementChart": "Stock Overview Comparison",
-  "topStockItems": "Top 6 Items by Current Stock",
-  "noStockItems": "No stock items available"
-},
+    "loading": "Loading warehouse dashboard...",
+    "refresh": "Refresh",
+    "loadError": "Failed to load warehouse dashboard data.",
+    "inventorySummary": "Inventory Summary",
+    "totalItems": "Total Items",
+    "inStock": "In Stock",
+    "lowStock": "Low Stock",
+    "reorderLevelReached": "Reorder Level Reached",
+    "outOfStock": "Out of Stock",
+    "stockOverview": "Stock Overview",
+    "openingStock": "Opening Stock",
+    "stockReceived": "Stock Received",
+    "stockIssued": "Stock Issued",
+    "currentStock": "Current Stock",
+    "analytics": "Warehouse Analytics",
+    "inventoryStatusChart": "Inventory Status Chart",
+    "stockMovementChart": "Stock Movement Chart",
+    "topStockItems": "Top Stock Items",
+    "noStockItems": "No stock items available",
+    "recentActivities": "Recent Warehouse Activities",
+    "noRecentActivities": "No recent warehouse activities",
+    "activity": "Activity",
+    "reference": "Reference",
+    "date": "Date",
+    "customerSupplier": "Customer / Supplier",
+    "receiving": "Receiving",
+    "issuing": "Issuing"
+  },
 
 "warehouseItems": {
   "addNewItem": "Add New Item",
@@ -1273,67 +1295,82 @@
 },
 
 "userManagement": {
-  "refresh": "Refresh",
-  "addUser": "Add User",
-  "searchPlaceholder": "Search users...",
-  "loading": "Loading users...",
-  "empty": "No users found.",
-  "statistics": {
-    "totalUsers": "Total Users",
-    "activeUsers": "Active Users",
-    "inactiveUsers": "Inactive Users"
+    "refresh": "Refresh",
+    "addUser": "Add User",
+    "loading": "Loading users...",
+    "searchPlaceholder": "Search by name, email, role or department...",
+    "empty": "No users found.",
+    "roles": {
+      "superAdmin": "Super Admin",
+      "stationeryAdmin": "Stationery Admin",
+      "warehouseAdmin": "Warehouse Admin",
+      "receiptingAdmin": "Receipting Admin",
+      "department": "Department User",
+      "customer": "Customer"
+    },
+    "statistics": {
+      "totalUsers": "Total Users",
+      "activeUsers": "Active Users",
+      "inactiveUsers": "Inactive Users"
+    },
+    "table": {
+      "user": "User",
+      "role": "Role",
+      "department": "Department",
+      "customer": "Customer",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "status": {
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "actions": {
+      "editUser": "Edit User",
+      "delete": "Delete"
+    },
+    "form": {
+      "createTitle": "Create New User",
+      "editTitle": "Edit User",
+      "close": "Close",
+      "fullName": "Full Name",
+      "email": "Email Address",
+      "temporaryPassword": "Temporary Password",
+      "passwordHint": "Minimum 6 characters.",
+      "userRole": "User Role",
+      "selectCustomer": "Select Customer",
+      "chooseCustomer": "Select a customer",
+      "noActiveCustomers": "No active customers found. Please create a customer first.",
+      "departmentName": "Department Name",
+      "departmentPlaceholder": "Enter department name",
+      "cancel": "Cancel",
+      "saving": "Saving...",
+      "updateUser": "Update User",
+      "createUser": "Create User"
+    },
+    "errors": {
+      "loadFailed": "Failed to load users.",
+      "requiredFields": "Please enter the user's name and email address.",
+      "passwordRequired": "Please enter a password.",
+      "passwordLength": "Password must contain at least 6 characters.",
+      "customerRequired": "Please select a customer.",
+      "userIdMissing": "User ID is missing.",
+      "saveFailed": "Failed to save user.",
+      "statusUserIdMissing": "Unable to update status: User ID is missing.",
+      "statusUpdateFailed": "Failed to update user status.",
+      "deleteUserIdMissing": "Unable to delete user: User ID is missing.",
+      "delete": "Failed to delete user."
+    },
+    "confirm": {
+      "activate": "Are you sure you want to activate this user?",
+      "deactivate": "Are you sure you want to deactivate this user?",
+      "delete": "Are you sure you want to delete {{name}}?",
+      "thisUser": "this user"
+    },
+    "messages": {
+      "deleted": "User deleted successfully."
+    }
   },
-  "table": {
-    "user": "User",
-    "role": "Role",
-    "department": "Department",
-    "status": "Status",
-    "actions": "Actions"
-  },
-  "roles": {
-    "superAdmin": "Super Admin",
-    "stationeryAdmin": "Stationery Admin",
-    "warehouseAdmin": "Warehouse Admin",
-    "receiptingAdmin": "Receipting Admin",
-    "department": "Department User"
-  },
-  "status": {
-    "active": "Active",
-    "inactive": "Inactive"
-  },
-  "actions": {
-    "editUser": "Edit user",
-    "activate": "Activate",
-    "deactivate": "Deactivate"
-  },
-  "form": {
-    "editTitle": "Edit User",
-    "createTitle": "Create New User",
-    "close": "Close",
-    "fullName": "Full Name",
-    "email": "Email Address",
-    "temporaryPassword": "Temporary Password",
-    "userRole": "User Role",
-    "departmentName": "Department Name",
-    "departmentPlaceholder": "Enter department name",
-    "cancel": "Cancel",
-    "saving": "Saving...",
-    "updateUser": "Update User",
-    "createUser": "Create User"
-  },
-  "confirm": {
-    "activate": "Activate this user account?",
-    "deactivate": "Deactivate this user account?"
-  },
-  "errors": {
-    "loadFailed": "Unable to load user information.",
-    "requiredFields": "Please enter the user's name and email.",
-    "passwordRequired": "Please enter a temporary password.",
-    "passwordLength": "The temporary password must contain at least 6 characters.",
-    "saveFailed": "Unable to save the user.",
-    "statusUpdateFailed": "Unable to update user status."
-  }
-},
 
 "changePassword": {
   "title": "Update your account password.",
@@ -1817,5 +1854,179 @@
   "enterRejectionReason": "Please enter a rejection reason.",
   "rejectSuccess": "Payment rejected successfully.",
   "rejectError": "Failed to reject payment."
-}
+},
+"customerOrders": {
+    "actions": {
+      "refresh": "Refresh",
+      "viewOrder": "View order",
+      "processing": "Processing...",
+      "approve": "Approve",
+      "issue": "Issue",
+      "completed": "Completed",
+      "approveOrder": "Approve Order",
+      "issueOrder": "Issue Order",
+      "close": "Close",
+      "printInvoice": "Print Invoice",
+      "closeInvoice": "Close invoice"
+    },
+    "summary": {
+      "total": "Total Orders",
+      "pending": "Pending Approval",
+      "approved": "Approved",
+      "issued": "Issued"
+    },
+    "status": {
+      "pending": "Pending Approval",
+      "approved": "Approved",
+      "issued": "Issued"
+    },
+    "filters": {
+      "all": "All Orders",
+      "pending": "Pending",
+      "approved": "Approved",
+      "issued": "Issued"
+    },
+    "searchPlaceholder": "Search order number or customer...",
+    "table": {
+      "orderNumber": "Order Number",
+      "customer": "Customer",
+      "orderDate": "Order Date",
+      "items": "Items",
+      "totalAmount": "Total Amount",
+      "status": "Status",
+      "action": "Action"
+    },
+    "details": {
+      "title": "Order Details",
+      "customer": "Customer",
+      "orderDate": "Order Date",
+      "orderedItems": "Ordered Items",
+      "item": "Item",
+      "quantity": "Quantity",
+      "unitPrice": "Unit Price",
+      "total": "Total"
+    },
+    "messages": {
+      "loading": "Loading customer orders...",
+      "noOrders": "No orders found",
+      "noOrdersDescription": "No customer orders match your search or selected filter.",
+      "noOrderItems": "No order items available."
+    },
+    "stock": {
+      "title": "Stock Information",
+      "description": "Stock is reserved when the warehouse approves this order. Issuing the order must not deduct stock again."
+    },
+    "errors": {
+      "invalidResponse": "Invalid customer orders response from server.",
+      "loadFailed": "Failed to load customer orders. Please try again.",
+      "missingOrderId": "Order ID is missing.",
+      "paymentNotVerified": "This order cannot be approved because its payment has not been fully verified.",
+      "approveFailed": "Failed to approve the order.",
+      "issueFailed": "Failed to issue the order."
+    },
+    "success": {
+      "approved": "Order {{orderNumber}} approved successfully.",
+      "issued": "Order {{orderNumber}} issued successfully."
+    },
+    "confirm": {
+      "approve": "Approve order {{orderNumber}}?",
+      "issue": "Confirm issuing order {{orderNumber}}?"
+    },
+    "invoice": {
+      "deliveryStub": "DELIVERY STUB",
+      "customerAcknowledgement": "CUSTOMER ACKNOWLEDGEMENT",
+      "orderNo": "Order No.",
+      "date": "Date",
+      "customer": "Customer",
+      "customerId": "Customer ID",
+      "totalAmount": "Total Amount",
+      "paidAmount": "Paid Amount",
+      "balance": "Balance",
+      "customerSignature": "Customer Signature",
+      "receivedDate": "Received Date",
+      "keepAcknowledgement": "Please keep this acknowledgement for your records.",
+      "companyAddress": "Company Name / Address",
+      "telephone": "Telephone",
+      "email": "Email",
+      "invoice": "INVOICE",
+      "originalDuplicate": "ORIGINAL / DUPLICATE",
+      "orderNumber": "Order Number",
+      "orderDate": "Order Date",
+      "approvedDate": "Approved Date",
+      "customerDetails": "CUSTOMER DETAILS",
+      "customerName": "Customer Name",
+      "contactNumber": "Contact Number",
+      "address": "Address",
+      "orderDetails": "ORDER DETAILS",
+      "no": "No.",
+      "description": "Description",
+      "quantityShort": "Qty",
+      "unitPrice": "Unit Price",
+      "amount": "Amount",
+      "remarks": "Remarks",
+      "balanceAmount": "Balance Amount",
+      "preparedBy": "Prepared By",
+      "authorizedSignature": "Authorized Signature",
+      "thankYou": "Thank you for your business.",
+      "approvedOrderInvoice": "Approved Order Invoice",
+      "printingInstructions": "Printing instructions:",
+      "printingDescription": "Load your two-part NCR paper into the printer with the original sheet on top and the duplicate sheet underneath. Print once; the details should transfer to the second sheet."
+    }
+  },
+  "unpaidOrders": {
+    "actions": {
+      "refresh": "Refresh",
+      "dismiss": "Dismiss",
+      "viewDetails": "View Details",
+      "close": "Close"
+    },
+    "summary": {
+      "unpaidOrders": "Unpaid Orders",
+      "awaitingPayment": "Awaiting Payment",
+      "expiredOrders": "Expired Orders",
+      "totalAwaitingPayment": "Total Amount Awaiting Payment"
+    },
+    "filters": {
+      "all": "All Unpaid Orders",
+      "active": "Awaiting Payment",
+      "expired": "Expired"
+    },
+    "searchPlaceholder": "Search order number or customer...",
+    "loading": "Loading unpaid orders...",
+    "empty": {
+      "title": "No unpaid orders found",
+      "description": "There are no orders matching the selected filter."
+    },
+    "table": {
+      "orderNumber": "Order Number",
+      "customer": "Customer",
+      "orderDate": "Order Date",
+      "items": "Items",
+      "totalAmount": "Total Amount",
+      "paymentCountdown": "Payment Countdown",
+      "status": "Status",
+      "action": "Action",
+      "deadline": "Deadline"
+    },
+    "status": {
+      "expired": "Expired",
+      "awaitingPayment": "Awaiting Payment"
+    },
+    "modal": {
+      "title": "Unpaid Order Details",
+      "customer": "Customer",
+      "orderDate": "Order Date",
+      "paymentCountdown": "Payment Countdown",
+      "paymentDeadline": "Payment Deadline",
+      "orderedItems": "Ordered Items",
+      "item": "Item",
+      "quantity": "Quantity",
+      "sellingPrice": "Selling Price",
+      "total": "Total",
+      "noItems": "No order items available.",
+      "totalAmount": "Total Amount",
+      "paidAmount": "Paid Amount",
+      "balance": "Balance"
+    }
+  }
 }
