@@ -1,7 +1,9 @@
 
+import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
+
 import { db } from "./firebaseAdmin.js";
 
 import {
@@ -34,29 +36,62 @@ import customerRoutes from "./routes/customerRoutes.js";
 import invoiceRoutes from "./routes/invoiceRoutes.js";
 import customerOrderRoutes from "./routes/customerOrderRoutes.js";
 
-dotenv.config();
-
 const app = express();
+
 const PORT = process.env.PORT || 5000;
+
+// ======================================================
+// CORS CONFIGURATION
+// ======================================================
+
+// Supports multiple frontend URLs separated by commas.
+// Example:
+// CLIENT_URL=http://localhost:5174,https://your-app.vercel.app
+
+const allowedOrigins = (
+  process.env.CLIENT_URL || "http://localhost:5174"
+)
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests without an Origin header
+      // (for example, server-to-server requests and health checks).
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const normalizedOrigin = origin.replace(/\/$/, "");
+
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      console.warn("Blocked CORS request from:", origin);
+
+      return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+  })
+);
 
 // ======================================================
 // GENERAL MIDDLEWARE
 // ======================================================
 
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5174",
-    credentials: true,
-  })
-);
+app.use(express.json({ limit: "10mb" }));
 
-app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 // ======================================================
 // STATIONERY MANAGEMENT
 // ======================================================
 
 app.use("/api/items", verifyToken, requireAdmin, itemRoutes);
+
 app.use("/api/suppliers", verifyToken, requireAdmin, supplierRoutes);
 
 app.use(
@@ -94,6 +129,7 @@ app.use("/api/reorder", verifyToken, requireAdmin, reorderRoutes);
 // ======================================================
 
 app.use("/api/department-requests", departmentRequestRoutes);
+
 app.use("/api/departments", departmentRoutes);
 
 // ======================================================
@@ -107,9 +143,13 @@ app.use("/api/users", userManagementRoutes);
 // ======================================================
 
 app.use("/api/warehouse/items", warehouseItemRoutes);
+
 app.use("/api/warehouse/suppliers", warehouseSupplierRoutes);
+
 app.use("/api/warehouse/receiving", warehouseReceivingRoutes);
+
 app.use("/api/warehouse/outlets", warehouseOutletRoutes);
+
 app.use("/warehouse/reports", warehouseReportRoutes);
 
 // ======================================================
@@ -144,9 +184,10 @@ app.use("/api/customer/orders", customerOrderRoutes);
 // ======================================================
 
 app.get("/", (req, res) => {
-  res.json({
+  res.status(200).json({
     success: true,
     message: "Stationery Management API is running!",
+    environment: process.env.NODE_ENV || "development",
   });
 });
 
@@ -155,9 +196,10 @@ app.get("/", (req, res) => {
 // ======================================================
 
 app.get("/api/health", (req, res) => {
-  res.json({
+  res.status(200).json({
     success: true,
     status: "OK",
+    message: "API is healthy",
   });
 });
 
@@ -169,14 +211,14 @@ app.get("/api/firebase-test", async (req, res) => {
   try {
     await db.collection("items").limit(1).get();
 
-    res.json({
+    return res.status(200).json({
       success: true,
       message: "Firebase Firestore connected successfully!",
     });
   } catch (error) {
     console.error("Firestore test failed:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Firebase connection failed",
     });
@@ -188,7 +230,7 @@ app.get("/api/firebase-test", async (req, res) => {
 // ======================================================
 
 app.get("/api/protected", verifyToken, (req, res) => {
-  res.json({
+  res.status(200).json({
     success: true,
     message: "You are successfully authenticated!",
     uid: req.user.uid,
@@ -214,6 +256,17 @@ app.use("/api", (req, res) => {
 app.use((error, req, res, next) => {
   console.error("Unhandled API error:", error);
 
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  if (error.message === "Not allowed by CORS") {
+    return res.status(403).json({
+      success: false,
+      message: "Request blocked by CORS policy",
+    });
+  }
+
   res.status(500).json({
     success: false,
     message: "Internal server error",
@@ -224,6 +277,12 @@ app.use((error, req, res, next) => {
 // START SERVER
 // ======================================================
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("------------------------------------");
+  console.log("Stationery Management API Started");
+  console.log("------------------------------------");
+  console.log(`Port: ${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+  console.log("Server listening successfully");
+  console.log("------------------------------------");
 });
