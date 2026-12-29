@@ -1,7 +1,10 @@
 
 import { adminAuth, db } from "../firebaseAdmin.js";
 
-// Verify Firebase authentication and load user permissions.
+// ======================================================
+// VERIFY FIREBASE AUTHENTICATION
+// ======================================================
+
 export const verifyToken = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -13,9 +16,18 @@ export const verifyToken = async (req, res, next) => {
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    const token = authHeader.substring(7).trim();
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication token is required",
+      });
+    }
+
     const decodedToken = await adminAuth.verifyIdToken(token);
 
+    // Load user information from Firestore.
     const userRef = db.collection("users").doc(decodedToken.uid);
     const userDoc = await userRef.get();
 
@@ -28,6 +40,7 @@ export const verifyToken = async (req, res, next) => {
 
     const userData = userDoc.data();
 
+    // Check account status.
     if (
       userData.isActive !== true ||
       userData.isDeleted === true
@@ -38,19 +51,21 @@ export const verifyToken = async (req, res, next) => {
       });
     }
 
-    // Attach authenticated user details and permissions.
+    // Attach authenticated user information.
     req.user = {
       ...decodedToken,
+
       role: userData.role,
       departmentId: userData.departmentId || null,
 
-      // Customer account identification.
+      // Customer information.
       customerId: userData.customerId || null,
       customerCode: userData.customerCode || null,
       customerName: userData.customerName || null,
     };
 
-    next();
+    return next();
+
   } catch (error) {
     console.error("Authentication error:", error.message);
 
@@ -61,31 +76,43 @@ export const verifyToken = async (req, res, next) => {
   }
 };
 
-// Administrator permission.
+// ======================================================
+// ADMINISTRATOR PERMISSION
+// ======================================================
+
 export const requireAdmin = (req, res, next) => {
-  if (!req.user || !["admin", "superAdmin"].includes(req.user.role)) {
+  if (
+    !req.user ||
+    !["admin", "superAdmin"].includes(req.user.role)
+  ) {
     return res.status(403).json({
       success: false,
       message: "Administrator permission required",
     });
   }
 
-  next();
+  return next();
 };
 
-// Super Admin permission.
+// ======================================================
+// SUPER ADMIN PERMISSION
+// ======================================================
+
 export const requireSuperAdmin = (req, res, next) => {
-  if (!req.user || !["admin", "superAdmin"].includes(req.user.role)) {
+  if (!req.user || req.user.role !== "superAdmin") {
     return res.status(403).json({
       success: false,
       message: "Super Admin permission required",
     });
   }
 
-  next();
+  return next();
 };
 
-// Stationery Admin permission.
+// ======================================================
+// STATIONERY ADMIN PERMISSION
+// ======================================================
+
 export const requireStationeryAdmin = (req, res, next) => {
   if (
     !req.user ||
@@ -97,10 +124,13 @@ export const requireStationeryAdmin = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
-// Warehouse Admin permission.
+// ======================================================
+// WAREHOUSE ADMIN PERMISSION
+// ======================================================
+
 export const requireWarehouseAdmin = (req, res, next) => {
   if (
     !req.user ||
@@ -112,10 +142,13 @@ export const requireWarehouseAdmin = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
-// Department user permission.
+// ======================================================
+// DEPARTMENT USER PERMISSION
+// ======================================================
+
 export const requireDepartment = (req, res, next) => {
   if (!req.user || req.user.role !== "department") {
     return res.status(403).json({
@@ -124,10 +157,13 @@ export const requireDepartment = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
-// Receipting Management permission.
+// ======================================================
+// RECEIPTING ADMIN PERMISSION
+// ======================================================
+
 export const requireReceiptingAdmin = (req, res, next) => {
   if (
     !req.user ||
@@ -139,17 +175,24 @@ export const requireReceiptingAdmin = (req, res, next) => {
     });
   }
 
-  next();
+  return next();
 };
 
-// Customer permission.
+// ======================================================
+// CUSTOMER PERMISSION
+// ======================================================
+
 export const requireCustomer = (req, res, next) => {
-  if (!req.user || req.user.role !== "customer" || !req.user.customerId) {
+  if (
+    !req.user ||
+    req.user.role !== "customer" ||
+    !req.user.customerId
+  ) {
     return res.status(403).json({
       success: false,
       message: "Customer account permission required",
     });
   }
 
-  next();
+  return next();
 };

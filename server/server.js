@@ -44,9 +44,12 @@ const PORT = process.env.PORT || 5000;
 // CORS CONFIGURATION
 // ======================================================
 
-// Supports multiple frontend URLs separated by commas.
+// Add allowed browser origins to CLIENT_URL separated by commas.
 // Example:
-// CLIENT_URL=http://localhost:5174,https://your-app.vercel.app
+// CLIENT_URL=http://localhost:5174,https://your-domain.com
+//
+// Electron packaged application may send Origin: null.
+// Enable it explicitly using ALLOW_ELECTRON_ORIGIN=true.
 
 const allowedOrigins = (
   process.env.CLIENT_URL || "http://localhost:5174"
@@ -55,18 +58,23 @@ const allowedOrigins = (
   .map((origin) => origin.trim().replace(/\/$/, ""))
   .filter(Boolean);
 
+const allowElectronOrigin =
+  process.env.ALLOW_ELECTRON_ORIGIN === "true";
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without an Origin header
-      // (for example, server-to-server requests and health checks).
+      // Allow requests without an Origin header.
       if (!origin) {
         return callback(null, true);
       }
 
       const normalizedOrigin = origin.replace(/\/$/, "");
 
-      if (allowedOrigins.includes(normalizedOrigin)) {
+      if (
+        allowedOrigins.includes(normalizedOrigin) ||
+        (origin === "null" && allowElectronOrigin)
+      ) {
         return callback(null, true);
       }
 
@@ -128,6 +136,9 @@ app.use("/api/reorder", verifyToken, requireAdmin, reorderRoutes);
 // DEPARTMENT MANAGEMENT
 // ======================================================
 
+// Authentication and permissions must be enforced
+// inside these individual route files.
+
 app.use("/api/department-requests", departmentRequestRoutes);
 
 app.use("/api/departments", departmentRoutes);
@@ -136,11 +147,17 @@ app.use("/api/departments", departmentRoutes);
 // USER MANAGEMENT
 // ======================================================
 
+// Authentication and permissions must be enforced
+// inside the user management route file.
+
 app.use("/api/users", userManagementRoutes);
 
 // ======================================================
 // WAREHOUSE MANAGEMENT
 // ======================================================
+
+// Authentication and permissions must be enforced
+// inside these individual route files.
 
 app.use("/api/warehouse/items", warehouseItemRoutes);
 
@@ -207,23 +224,31 @@ app.get("/api/health", (req, res) => {
 // FIREBASE CONNECTION TEST
 // ======================================================
 
-app.get("/api/firebase-test", async (req, res) => {
-  try {
-    await db.collection("items").limit(1).get();
+// Restrict this diagnostic endpoint to authenticated admins.
+// Remove this endpoint after deployment if it is no longer needed.
 
-    return res.status(200).json({
-      success: true,
-      message: "Firebase Firestore connected successfully!",
-    });
-  } catch (error) {
-    console.error("Firestore test failed:", error);
+app.get(
+  "/api/firebase-test",
+  verifyToken,
+  requireAdmin,
+  async (req, res) => {
+    try {
+      await db.collection("items").limit(1).get();
 
-    return res.status(500).json({
-      success: false,
-      message: "Firebase connection failed",
-    });
+      return res.status(200).json({
+        success: true,
+        message: "Firebase Firestore connected successfully!",
+      });
+    } catch (error) {
+      console.error("Firestore test failed:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Firebase connection failed",
+      });
+    }
   }
-});
+);
 
 // ======================================================
 // AUTHENTICATION TEST
@@ -283,6 +308,7 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log("------------------------------------");
   console.log(`Port: ${PORT}`);
   console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+  console.log("Firebase Admin initialization completed");
   console.log("Server listening successfully");
   console.log("------------------------------------");
 });
