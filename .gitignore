@@ -20,3 +20,7 @@ serviceAccountKey.json
 # Logs
 *.log
 npm-debug.log*
+
+# Electron build output
+client/release/
+client/dist/
