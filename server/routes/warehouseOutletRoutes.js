@@ -1,3 +1,4 @@
+
 import express from "express";
 import { db } from "../firebaseAdmin.js";
 import {
@@ -52,39 +53,54 @@ const outlets = [
   ["Shop 040", "N/A"],
 ];
 
+// GET: Retrieve active warehouse outlets.
+// Initialize missing default outlets without overwriting existing records.
 router.get("/", async (req, res) => {
   try {
     const collection = db.collection("warehouseOutlets");
-    const snapshot = await collection.get();
 
-    if (snapshot.empty) {
-      const batch = db.batch();
+    const batch = db.batch();
 
-      outlets.forEach(([outletCode, shopName]) => {
-        const ref = collection.doc(outletCode.replace(/\s/g, ""));
-        batch.set(ref, {
+    outlets.forEach(([outletCode, shopName]) => {
+      const documentId = outletCode.replace(/\s/g, "");
+      const outletRef = collection.doc(documentId);
+
+      batch.set(
+        outletRef,
+        {
           outletCode,
           shopName,
           isActive: true,
           createdAt: new Date(),
-        });
-      });
+        },
+        { merge: true }
+      );
+    });
 
-      await batch.commit();
-    }
+    await batch.commit();
 
-    const updatedSnapshot = await collection
+    const snapshot = await collection
       .where("isActive", "==", true)
       .get();
 
-    const result = updatedSnapshot.docs
-      .map((doc) => doc.data())
-      .sort((a, b) => a.outletCode.localeCompare(b.outletCode));
+    const result = snapshot.docs
+      .map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }))
+      .sort((a, b) =>
+        a.outletCode.localeCompare(b.outletCode)
+      );
 
-    res.json({ success: true, outlets: result });
+    return res.status(200).json({
+      success: true,
+      count: result.length,
+      outlets: result,
+    });
   } catch (error) {
     console.error("Warehouse outlets error:", error);
-    res.status(500).json({
+
+    return res.status(500).json({
       success: false,
       message: "Failed to load outlets",
     });

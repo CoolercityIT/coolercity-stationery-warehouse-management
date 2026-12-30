@@ -1,7 +1,10 @@
 
 import express from "express";
 import { db } from "../firebaseAdmin.js";
-import { verifyToken } from "../middleware/authMiddleware.js";
+import {
+  verifyToken,
+  requireStationeryAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
@@ -17,10 +20,7 @@ const allowedFields = [
 const validateSupplier = (data, isUpdate = false) => {
   const errors = [];
 
-  if (
-    !isUpdate ||
-    data.supplierName !== undefined
-  ) {
+  if (!isUpdate || data.supplierName !== undefined) {
     if (
       typeof data.supplierName !== "string" ||
       !data.supplierName.trim()
@@ -29,12 +29,17 @@ const validateSupplier = (data, isUpdate = false) => {
     }
   }
 
-  if (
-    data.emailAddress !== undefined &&
-    data.emailAddress !== "" &&
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.emailAddress)
-  ) {
-    errors.push("Please enter a valid email address");
+  if (data.emailAddress !== undefined) {
+    if (typeof data.emailAddress !== "string") {
+      errors.push("Email address must be text");
+    } else if (
+      data.emailAddress.trim() !== "" &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        data.emailAddress.trim()
+      )
+    ) {
+      errors.push("Please enter a valid email address");
+    }
   }
 
   for (const field of [
@@ -54,8 +59,11 @@ const validateSupplier = (data, isUpdate = false) => {
   return errors;
 };
 
+// Only Super Admin and Stationery Admin can manage suppliers.
+router.use(verifyToken, requireStationeryAdmin);
+
 // GET: Retrieve all suppliers
-router.get("/", verifyToken, async (req, res) => {
+router.get("/", async (req, res) => {
   try {
     const snapshot = await db
       .collection("suppliers")
@@ -85,8 +93,19 @@ router.get("/", verifyToken, async (req, res) => {
 });
 
 // POST: Add a new supplier
-router.post("/", verifyToken, async (req, res) => {
+router.post("/", async (req, res) => {
   try {
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid supplier data",
+      });
+    }
+
     const supplierData = {};
 
     for (const field of allowedFields) {
@@ -102,6 +121,12 @@ router.post("/", verifyToken, async (req, res) => {
       });
     }
 
+    supplierData.supplierName =
+      supplierData.supplierName.trim();
+
+    supplierData.emailAddress =
+      supplierData.emailAddress.trim();
+
     const snapshot = await db
       .collection("suppliers")
       .get();
@@ -111,8 +136,10 @@ router.post("/", verifyToken, async (req, res) => {
 
       return (
         supplier.isDeleted !== true &&
-        (supplier.supplierName || "").toLowerCase() ===
-          supplierData.supplierName.trim().toLowerCase()
+        (supplier.supplierName || "")
+          .trim()
+          .toLowerCase() ===
+          supplierData.supplierName.toLowerCase()
       );
     });
 
@@ -127,7 +154,6 @@ router.post("/", verifyToken, async (req, res) => {
 
     const newSupplier = {
       ...supplierData,
-      supplierName: supplierData.supplierName.trim(),
       isActive: true,
       isDeleted: false,
       createdAt: now,
@@ -157,9 +183,21 @@ router.post("/", verifyToken, async (req, res) => {
 });
 
 // PUT: Update supplier details
-router.put("/:id", verifyToken, async (req, res) => {
+router.put("/:id", async (req, res) => {
   try {
     const { id } = req.params;
+
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid supplier data",
+      });
+    }
+
     const updates = {};
 
     for (const field of allowedFields) {
@@ -198,7 +236,9 @@ router.put("/:id", verifyToken, async (req, res) => {
 
         return (
           supplier.isDeleted !== true &&
-          (supplier.supplierName || "").toLowerCase() ===
+          (supplier.supplierName || "")
+            .trim()
+            .toLowerCase() ===
             updates.supplierName.toLowerCase()
         );
       });
@@ -211,7 +251,14 @@ router.put("/:id", verifyToken, async (req, res) => {
       }
     }
 
-    const supplierRef = db.collection("suppliers").doc(id);
+    if (updates.emailAddress !== undefined) {
+      updates.emailAddress = updates.emailAddress.trim();
+    }
+
+    const supplierRef = db
+      .collection("suppliers")
+      .doc(id);
+
     const supplierDoc = await supplierRef.get();
 
     if (
@@ -249,10 +296,10 @@ router.put("/:id", verifyToken, async (req, res) => {
 });
 
 // PATCH: Activate or deactivate supplier
-router.patch("/:id/status", verifyToken, async (req, res) => {
+router.patch("/:id/status", async (req, res) => {
   try {
     const { id } = req.params;
-    const { isActive } = req.body;
+    const { isActive } = req.body || {};
 
     if (typeof isActive !== "boolean") {
       return res.status(400).json({
@@ -261,7 +308,10 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
       });
     }
 
-    const supplierRef = db.collection("suppliers").doc(id);
+    const supplierRef = db
+      .collection("suppliers")
+      .doc(id);
+
     const supplierDoc = await supplierRef.get();
 
     if (
@@ -296,7 +346,7 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
 });
 
 // DELETE: Soft-delete supplier
-router.delete("/:id", verifyToken, async (req, res) => {
+router.delete("/:id", async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -316,10 +366,12 @@ router.delete("/:id", verifyToken, async (req, res) => {
       });
     }
 
+    const now = new Date();
+
     await supplierRef.update({
       isDeleted: true,
-      deletedAt: new Date(),
-      updatedAt: new Date(),
+      deletedAt: now,
+      updatedAt: now,
     });
 
     return res.status(200).json({

@@ -10,58 +10,102 @@ const router = express.Router();
 
 router.use(verifyToken, requireWarehouseAdmin);
 
+// Convert a valid non-negative number.
+// Invalid values return null instead of silently becoming zero.
 const toNumber = (value) => {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return null;
+  }
+
   const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
+
+  return Number.isFinite(number) && number >= 0
+    ? number
+    : null;
+};
+
+// Validate actual YYYY-MM-DD calendar dates.
+const isValidDate = (value) => {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
 };
 
 const getDateString = (value) => {
   if (!value) return "";
 
-  if (typeof value === "string") return value.slice(0, 10);
+  if (typeof value === "string") {
+    const datePart = value.slice(0, 10);
 
-  if (value.toDate) {
-    return value.toDate().toISOString().slice(0, 10);
+    return isValidDate(datePart) ? datePart : "";
   }
+
+  let date;
 
   if (value instanceof Date) {
-    return value.toISOString().slice(0, 10);
+    date = value;
+  } else if (
+    typeof value.toDate === "function"
+  ) {
+    date = value.toDate();
+  } else if (
+    typeof value.seconds === "number"
+  ) {
+    date = new Date(value.seconds * 1000);
+  } else {
+    return "";
   }
 
-  if (value.seconds) {
-    return new Date(value.seconds * 1000)
-      .toISOString()
-      .slice(0, 10);
+  if (Number.isNaN(date.getTime())) {
+    return "";
   }
 
-  return "";
+  return date.toISOString().slice(0, 10);
 };
 
 const getItemKey = (item) => {
   return String(
-    item.itemCode || item.itemId || item.itemName || ""
-  ).trim().toLowerCase();
+    item.itemCode ||
+      item.itemId ||
+      item.itemName ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
 };
 
+const getText = (value) => {
+  return typeof value === "string" ? value : "";
+};
+
+// GET: Generate warehouse sales and purchase report.
 router.get("/", async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
 
-    if (!startDate || !endDate) {
-      return res.status(400).json({
-        success: false,
-        message: "Start date and end date are required.",
-      });
-    }
-
     if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
+      !isValidDate(startDate) ||
+      !isValidDate(endDate) ||
       startDate > endDate
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid date range.",
+        message:
+          "Please provide a valid start date and end date in YYYY-MM-DD format.",
       });
     }
 
@@ -79,6 +123,7 @@ router.get("/", async (req, res) => {
     for (const doc of ordersSnapshot.docs) {
       const order = doc.data();
 
+      // Only fully issued orders are included.
       if (order.issued !== true) continue;
 
       const issuedDate = getDateString(order.issuedAt);
@@ -91,32 +136,65 @@ router.get("/", async (req, res) => {
         continue;
       }
 
-      const items = Array.isArray(order.items) ? order.items : [];
+      const items = Array.isArray(order.items)
+        ? order.items
+        : [];
 
-      for (const item of items) {
+      for (let index = 0; index < items.length; index++) {
+        const item = items[index];
+
         const quantity = toNumber(item.quantity);
+
         const sellingPrice = toNumber(
           item.sellingPrice ?? item.unitPrice
         );
 
-        const totalAmount = toNumber(
+        if (
+          quantity === null ||
+          sellingPrice === null
+        ) {
+          console.warn(
+            `Invalid sales quantity or price in order ${doc.id}`
+          );
+
+          continue;
+        }
+
+        const storedTotal =
           item.total ??
-          item.totalPrice ??
-          quantity * sellingPrice
-        );
+          item.totalPrice;
+
+        const parsedTotal =
+          storedTotal === undefined ||
+          storedTotal === null ||
+          storedTotal === ""
+            ? quantity * sellingPrice
+            : toNumber(storedTotal);
+
+        if (parsedTotal === null) {
+          console.warn(
+            `Invalid sales total in order ${doc.id}`
+          );
+
+          continue;
+        }
+
+        const totalAmount = parsedTotal;
 
         const row = {
-          id: `${doc.id}-${item.itemId || item.itemCode || item.itemName}`,
+          id: `${doc.id}-${index}`,
           orderId: doc.id,
-          orderNumber: order.orderNumber || "",
+          orderNumber: getText(order.orderNumber),
           orderDate: getDateString(order.createdAt),
           issuedDate,
-          customerId: order.customerId || "",
-          customerName: order.customerName || "",
-          customerCode: order.customerCode || "",
-          itemId: item.itemId || "",
-          itemCode: item.itemCode || "",
-          itemName: item.itemName || item.name || "",
+          customerId: getText(order.customerId),
+          customerName: getText(order.customerName),
+          customerCode: getText(order.customerCode),
+          itemId: getText(item.itemId),
+          itemCode: getText(item.itemCode),
+          itemName: getText(
+            item.itemName || item.name
+          ),
           quantity,
           sellingPrice,
           totalAmount,
@@ -126,6 +204,7 @@ router.get("/", async (req, res) => {
         customerDetails.push(row);
 
         const key = getItemKey(item);
+
         if (!key) continue;
 
         if (!salesMap.has(key)) {
@@ -138,6 +217,7 @@ router.get("/", async (req, res) => {
         }
 
         const summary = salesMap.get(key);
+
         summary.totalQuantitySold += quantity;
         summary.totalSalesValue += totalAmount;
       }
@@ -145,7 +225,7 @@ router.get("/", async (req, res) => {
 
     // ==========================================
     // 2. WAREHOUSE PURCHASES
-    // IMPORTANT: warehouseReceipts ONLY
+    // Source: warehouseReceipts ONLY
     // ==========================================
 
     const receiptsSnapshot = await db
@@ -162,7 +242,9 @@ router.get("/", async (req, res) => {
     for (const doc of receiptsSnapshot.docs) {
       const receipt = doc.data();
 
-      const receiptDate = getDateString(receipt.receiptDate);
+      const receiptDate = getDateString(
+        receipt.receiptDate
+      );
 
       if (
         !receiptDate ||
@@ -172,11 +254,20 @@ router.get("/", async (req, res) => {
         continue;
       }
 
-      // Each warehouse receipt represents one item.
-      const quantityReceived = toNumber(receipt.quantity);
+      const quantityReceived = toNumber(
+        receipt.quantity
+      );
 
-      // Current warehouseReceiving route does not save
-      // purchaseUnitPrice, so do not invent a purchase cost.
+      if (quantityReceived === null) {
+        console.warn(
+          `Invalid receipt quantity in receipt ${doc.id}`
+        );
+
+        continue;
+      }
+
+      // Purchase price is optional because older
+      // warehouse receipts may not contain this field.
       const priceValue = receipt.purchaseUnitPrice;
 
       const hasPrice =
@@ -184,15 +275,22 @@ router.get("/", async (req, res) => {
         priceValue !== null &&
         priceValue !== "";
 
-      const purchaseUnitPrice = hasPrice
+      const parsedPrice = hasPrice
         ? toNumber(priceValue)
         : null;
 
-      const itemTotalCost = hasPrice
+      const validPrice =
+        hasPrice && parsedPrice !== null;
+
+      const purchaseUnitPrice = validPrice
+        ? parsedPrice
+        : null;
+
+      const itemTotalCost = validPrice
         ? quantityReceived * purchaseUnitPrice
         : 0;
 
-      if (!hasPrice) {
+      if (!validPrice) {
         receiptsMissingPrice++;
       }
 
@@ -202,12 +300,12 @@ router.get("/", async (req, res) => {
       const row = {
         id: doc.id,
         receiptId: doc.id,
-        receiptNumber: receipt.receiptNumber || "",
+        receiptNumber: getText(receipt.receiptNumber),
         receiptDate,
-        supplierName: receipt.supplierName || "",
-        itemId: receipt.itemId || "",
-        itemCode: receipt.itemCode || "",
-        itemName: receipt.itemName || "",
+        supplierName: getText(receipt.supplierName),
+        itemId: getText(receipt.itemId),
+        itemCode: getText(receipt.itemCode),
+        itemName: getText(receipt.itemName),
         quantityReceived,
         purchaseUnitPrice,
         totalPurchaseCost: itemTotalCost,
@@ -216,12 +314,13 @@ router.get("/", async (req, res) => {
       purchaseDetails.push(row);
 
       const key = getItemKey(receipt);
+
       if (!key) continue;
 
       if (!purchaseMap.has(key)) {
         purchaseMap.set(key, {
-          itemCode: receipt.itemCode || "",
-          itemName: receipt.itemName || "",
+          itemCode: row.itemCode,
+          itemName: row.itemName,
           totalPurchaseQuantity: 0,
           totalPurchaseCost: 0,
           pricedPurchaseQuantity: 0,
@@ -233,7 +332,7 @@ router.get("/", async (req, res) => {
       summary.totalPurchaseQuantity += quantityReceived;
       summary.totalPurchaseCost += itemTotalCost;
 
-      if (hasPrice) {
+      if (validPrice) {
         summary.pricedPurchaseQuantity += quantityReceived;
       }
     }
@@ -253,28 +352,50 @@ router.get("/", async (req, res) => {
       const sales = salesMap.get(key) || {};
       const purchases = purchaseMap.get(key) || {};
 
-      const salesValue = toNumber(sales.totalSalesValue);
-      const purchaseCost = toNumber(purchases.totalPurchaseCost);
+      const salesValue =
+        sales.totalSalesValue || 0;
 
-      const pricedQuantity = toNumber(
-        purchases.pricedPurchaseQuantity
-      );
+      const purchaseCost =
+        purchases.totalPurchaseCost || 0;
+
+      const pricedQuantity =
+        purchases.pricedPurchaseQuantity || 0;
+
+      const itemPurchaseUnitPrice =
+        pricedQuantity > 0
+          ? purchaseCost / pricedQuantity
+          : null;
+
+      const difference =
+        salesValue - purchaseCost;
 
       itemSummary.push({
-        itemCode: sales.itemCode || purchases.itemCode || "",
-        itemName: sales.itemName || purchases.itemName || "",
-        totalQuantitySold: toNumber(sales.totalQuantitySold),
+        itemCode:
+          sales.itemCode ||
+          purchases.itemCode ||
+          "",
+
+        itemName:
+          sales.itemName ||
+          purchases.itemName ||
+          "",
+
+        totalQuantitySold:
+          sales.totalQuantitySold || 0,
+
         totalSalesValue: salesValue,
-        totalPurchaseQuantity: toNumber(
-          purchases.totalPurchaseQuantity
-        ),
+
+        totalPurchaseQuantity:
+          purchases.totalPurchaseQuantity || 0,
+
         purchaseUnitPrice:
-          pricedQuantity > 0
-            ? purchaseCost / pricedQuantity
-            : null,
+          itemPurchaseUnitPrice,
+
         totalPurchaseCost: purchaseCost,
-        difference: salesValue - purchaseCost,
-        salesVsPurchaseDifference: salesValue - purchaseCost,
+
+        difference,
+
+        salesVsPurchaseDifference: difference,
       });
     }
 
@@ -301,11 +422,19 @@ router.get("/", async (req, res) => {
         0
       ),
 
-      totalPurchaseReceipts: purchaseDetails.length,
+      totalPurchaseReceipts:
+        purchaseDetails.length,
+
       totalPurchaseQuantity,
+
       totalPurchaseCost,
+
       receiptsMissingPrice,
     };
+
+    // ==========================================
+    // 5. RESPONSE
+    // ==========================================
 
     return res.status(200).json({
       success: true,
@@ -322,7 +451,6 @@ router.get("/", async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to generate warehouse report.",
-      error: error.message,
     });
   }
 });

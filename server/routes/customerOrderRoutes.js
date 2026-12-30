@@ -1,3 +1,4 @@
+
 import express from "express";
 import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../firebaseAdmin.js";
@@ -12,7 +13,6 @@ const counterRef = db.collection("systemCounters").doc("customerOrderNumber");
 
 const PAYMENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 
-// All roles are stored and compared in lowercase.
 const ADMIN_ROLES = ["admin", "superadmin"];
 
 const FINANCE_ROLES = [
@@ -31,23 +31,26 @@ const WAREHOUSE_ROLES = [
 router.use(verifyToken);
 
 // ======================================================
-// HELPERS
+// GENERAL HELPERS
 // ======================================================
 
 const getRole = (req) =>
   String(req.user?.role || "").trim().toLowerCase();
 
-const isAdmin = (req) =>
-  ADMIN_ROLES.includes(getRole(req));
+const isAdmin = (req) => ADMIN_ROLES.includes(getRole(req));
 
-const isFinance = (req) =>
-  FINANCE_ROLES.includes(getRole(req));
+const isFinance = (req) => FINANCE_ROLES.includes(getRole(req));
 
-const isWarehouse = (req) =>
-  WAREHOUSE_ROLES.includes(getRole(req));
+const isWarehouse = (req) => WAREHOUSE_ROLES.includes(getRole(req));
 
 const isCustomer = (req) =>
-  Boolean(req.user?.customerId);
+  getRole(req) === "customer" && Boolean(req.user?.customerId);
+
+const canViewOrders = (req) =>
+  isCustomer(req) ||
+  isAdmin(req) ||
+  isFinance(req) ||
+  isWarehouse(req);
 
 const getTargetCustomerId = (req, body = {}) => {
   if (isAdmin(req)) {
@@ -97,36 +100,16 @@ const sendError = (res, status, message) =>
     message,
   });
 
-// ======================================================
-// FINANCE PERMISSION
-// ======================================================
-
 const requireFinance = (req, res, next) => {
   if (!isFinance(req)) {
-    console.log("Finance permission denied:", {
-      uid: req.user?.uid,
-      role: req.user?.role,
-      normalizedRole: getRole(req),
-    });
-
     return sendError(res, 403, "Finance permission required");
   }
 
   next();
 };
 
-// ======================================================
-// WAREHOUSE PERMISSION
-// ======================================================
-
 const requireWarehouse = (req, res, next) => {
   if (!isWarehouse(req)) {
-    console.log("Warehouse permission denied:", {
-      uid: req.user?.uid,
-      role: req.user?.role,
-      normalizedRole: getRole(req),
-    });
-
     return sendError(res, 403, "Warehouse permission required");
   }
 
@@ -160,15 +143,23 @@ const getNextOrderNumber = async (transaction) => {
 
 // ======================================================
 // READ ORDER STOCK ITEMS
+// All reads happen before transaction writes.
 // ======================================================
 
 const readOrderStockItems = async (transaction, order) => {
   const orderItems = Array.isArray(order.items) ? order.items : [];
 
+  if (orderItems.length === 0) {
+    throw new Error("Order has no items");
+  }
+
   const itemUpdates = [];
 
   for (const orderItem of orderItems) {
-    const itemId = orderItem.itemId || orderItem.id;
+    const itemId = String(
+      orderItem.itemId || orderItem.id || ""
+    ).trim();
+
     const quantity = Number(orderItem.quantity || 0);
 
     if (
@@ -186,10 +177,28 @@ const readOrderStockItems = async (transaction, order) => {
       throw new Error(`Warehouse item not found: ${itemId}`);
     }
 
+    const item = itemSnapshot.data();
+
+    if (item.isActive === false || item.isDeleted === true) {
+      throw new Error(
+        `Warehouse item is inactive: ${item.name || itemId}`
+      );
+    }
+
+    const currentStock = Number(item.currentStock || 0);
+
+    if (!Number.isFinite(currentStock) || currentStock < 0) {
+      throw new Error(
+        `Invalid stock quantity for ${item.name || itemId}`
+      );
+    }
+
     itemUpdates.push({
       itemRef,
-      item: itemSnapshot.data(),
+      item,
+      itemId,
       quantity,
+      currentStock,
     });
   }
 
@@ -198,7 +207,8 @@ const readOrderStockItems = async (transaction, order) => {
 
 // ======================================================
 // RESTORE ORDER STOCK
-// Restore stock only once.
+// Used for legacy orders that already deducted stock.
+// Restores stock only once.
 // ======================================================
 
 const restoreOrderStock = (
@@ -234,6 +244,7 @@ const restoreOrderStock = (
 
 // ======================================================
 // ORDER EXPIRY
+// Only expires orders that have not submitted payment.
 // ======================================================
 
 const expireOrder = async (orderId) => {
@@ -248,7 +259,6 @@ const expireOrder = async (orderId) => {
 
     if (order.status !== "awaiting_payment") return;
 
-    // Submitted payments are handled by Finance.
     if (order.paymentSubmitted === true) return;
 
     const deadline = getDateMilliseconds(order.paymentDeadline);
@@ -277,28 +287,27 @@ const expireOrder = async (orderId) => {
   });
 };
 
-// ======================================================
-// EXPIRE ORDERS
-// ======================================================
-
 const expireOrders = async (customerId = null) => {
   const snapshot = await ordersRef
     .where("status", "==", "awaiting_payment")
     .get();
 
-  const orders = snapshot.docs.filter((doc) => {
+  const matchingOrders = snapshot.docs.filter((doc) => {
     if (!customerId) return true;
+
     return doc.data().customerId === customerId;
   });
 
-  for (const doc of orders) {
+  for (const doc of matchingOrders) {
     await expireOrder(doc.id);
   }
 };
 
 // ======================================================
 // CREATE CUSTOMER ORDER
-// Deduct currentStock immediately.
+// IMPORTANT: Do not deduct or reserve stock here.
+// Stock is reserved only after Finance verification
+// and Warehouse approval.
 // ======================================================
 
 router.post("/", async (req, res) => {
@@ -320,6 +329,10 @@ router.post("/", async (req, res) => {
         400,
         "Customer and order items are required"
       );
+    }
+
+    if (requestedItems.length > 100) {
+      return sendError(res, 400, "Too many order items");
     }
 
     const itemMap = new Map();
@@ -373,6 +386,7 @@ router.post("/", async (req, res) => {
 
       const itemSnapshots = [];
 
+      // Read all items before writing.
       for (const orderItem of orderItems) {
         const itemRef = warehouseItemsRef.doc(orderItem.itemId);
         const itemSnapshot = await transaction.get(itemRef);
@@ -419,7 +433,6 @@ router.post("/", async (req, res) => {
         }
 
         itemSnapshots.push({
-          itemRef,
           item,
           itemId: orderItem.itemId,
           quantity: orderItem.quantity,
@@ -455,16 +468,7 @@ router.post("/", async (req, res) => {
         };
       });
 
-      // Stock is reserved at order creation.
-      // Do not update totalStockOut here.
-      for (const entry of itemSnapshots) {
-        transaction.update(entry.itemRef, {
-          currentStock:
-            Number(entry.item.currentStock || 0) - entry.quantity,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-
+      // No warehouse stock updates are performed here.
       transaction.set(orderRef, {
         orderNumber,
         customerId,
@@ -490,7 +494,8 @@ router.post("/", async (req, res) => {
         warehouseApproved: false,
         issued: false,
 
-        stockDeducted: true,
+        // Stock is not reserved yet.
+        stockDeducted: false,
         stockReturned: false,
 
         createdAt: FieldValue.serverTimestamp(),
@@ -511,7 +516,8 @@ router.post("/", async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: "Order created successfully. Stock has been deducted.",
+      message:
+        "Order created successfully. Stock will be reserved after Finance verification and Warehouse approval.",
       order: result,
     });
   } catch (error) {
@@ -531,19 +537,13 @@ router.post("/", async (req, res) => {
 
 router.get("/", async (req, res) => {
   try {
-    const customerId =
-      isCustomer(req) && !isAdmin(req)
-        ? req.user.customerId
-        : null;
-
-    if (
-      !isCustomer(req) &&
-      !isAdmin(req) &&
-      !isFinance(req) &&
-      !isWarehouse(req)
-    ) {
+    if (!canViewOrders(req)) {
       return sendError(res, 403, "Permission denied");
     }
+
+    const customerId = isCustomer(req)
+      ? req.user.customerId
+      : null;
 
     await expireOrders(customerId);
 
@@ -607,11 +607,8 @@ router.get("/payments", async (req, res) => {
 
         const orderData = orderSnapshot.data();
 
-        // Customers can only access their own order payments.
         if (
           isCustomer(req) &&
-          !isAdmin(req) &&
-          !isFinance(req) &&
           orderData.customerId !== req.user.customerId
         ) {
           return null;
@@ -619,7 +616,6 @@ router.get("/payments", async (req, res) => {
 
         return {
           id: doc.id,
-
           customerId: orderData.customerId || "",
 
           customerName:
@@ -712,7 +708,6 @@ router.get("/payments", async (req, res) => {
 
 // ======================================================
 // FINANCE PAYMENT REVIEW LIST
-// GET /api/customer/orders/payments/review
 // ======================================================
 
 router.get(
@@ -739,9 +734,6 @@ router.get(
             const orderSnapshot = await orderRef.get();
 
             if (!orderSnapshot.exists) {
-              console.warn(
-                `Order not found for payment: ${doc.id}`
-              );
               return null;
             }
 
@@ -750,6 +742,7 @@ router.get(
             const order = {
               id: orderSnapshot.id,
               ...orderData,
+
               shopName:
                 orderData.shopName ||
                 orderData.shop?.name ||
@@ -857,7 +850,8 @@ router.get(
           (order) =>
             order.status !== "expired" &&
             order.status !== "cancelled" &&
-            order.stockReturned !== true
+            order.stockReturned !== true &&
+            order.issued !== true
         );
 
       return res.json({
@@ -883,6 +877,10 @@ router.get(
 
 router.get("/:id", async (req, res) => {
   try {
+    if (!canViewOrders(req)) {
+      return sendError(res, 403, "Permission denied");
+    }
+
     await expireOrder(req.params.id);
 
     const snapshot = await ordersRef
@@ -897,7 +895,6 @@ router.get("/:id", async (req, res) => {
 
     if (
       isCustomer(req) &&
-      !isAdmin(req) &&
       order.customerId !== req.user.customerId
     ) {
       return sendError(res, 403, "Access denied");
@@ -951,12 +948,11 @@ router.get(
             totalAmount: Number(order.totalAmount || 0),
           };
         })
-        .sort((a, b) => {
-          return (
+        .sort(
+          (a, b) =>
             getDateMilliseconds(b.issueDate) -
             getDateMilliseconds(a.issueDate)
-          );
-        });
+        );
 
       return res.json({
         success: true,
@@ -978,6 +974,7 @@ router.get(
 // ======================================================
 // SUBMIT PAYMENT
 // Records external bank payment details only.
+// Does not execute payments.
 // ======================================================
 
 router.post("/:id/payments", async (req, res) => {
@@ -1045,6 +1042,13 @@ router.post("/:id/payments", async (req, res) => {
       );
     }
 
+    if (
+      typeof paymentDate !== "string" &&
+      !(paymentDate instanceof Date)
+    ) {
+      return sendError(res, 400, "Invalid payment date");
+    }
+
     const paymentRef = paymentCollection(orderId).doc();
 
     const result = await db.runTransaction(async (transaction) => {
@@ -1058,7 +1062,6 @@ router.post("/:id/payments", async (req, res) => {
 
       if (
         isCustomer(req) &&
-        !isAdmin(req) &&
         order.customerId !== req.user.customerId
       ) {
         throw new Error("Access denied");
@@ -1121,7 +1124,6 @@ router.post("/:id/payments", async (req, res) => {
         );
       }
 
-      // Store both naming conventions for compatibility.
       transaction.set(paymentRef, {
         amount,
         depositedAmount: amount,
@@ -1212,7 +1214,8 @@ router.patch(
         if (
           order.status === "expired" ||
           order.status === "cancelled" ||
-          order.stockReturned === true
+          order.stockReturned === true ||
+          order.issued === true
         ) {
           throw new Error("Unavailable order cannot be verified");
         }
@@ -1238,6 +1241,14 @@ router.patch(
         );
 
         const totalAmount = Number(order.totalAmount || 0);
+
+        if (
+          !Number.isFinite(verifiedAmount) ||
+          verifiedAmount > totalAmount
+        ) {
+          throw new Error("Invalid verified payment total");
+        }
+
         const fullyPaid = verifiedAmount >= totalAmount;
 
         transaction.update(paymentRef, {
@@ -1287,8 +1298,6 @@ router.patch(
 
 // ======================================================
 // REJECT PAYMENT
-// Restore stock only when no payment remains pending
-// or verified.
 // ======================================================
 
 router.patch(
@@ -1354,6 +1363,8 @@ router.patch(
 
         let stockItems = [];
 
+        // Compatibility for old orders that deducted stock
+        // before this updated workflow.
         if (
           shouldCancel &&
           order.stockDeducted === true &&
@@ -1367,7 +1378,7 @@ router.patch(
 
         transaction.update(paymentRef, {
           status: "rejected",
-          rejectionReason: req.body.reason || "",
+          rejectionReason: String(req.body.reason || "").trim(),
           rejectedAt: FieldValue.serverTimestamp(),
           rejectedBy: getUserId(req),
         });
@@ -1430,7 +1441,7 @@ router.patch(
 
 // ======================================================
 // WAREHOUSE APPROVE
-// Stock has already been deducted at order creation.
+// Stock is reserved here, after full payment verification.
 // ======================================================
 
 router.post(
@@ -1458,25 +1469,76 @@ router.post(
           );
         }
 
+        if (
+          order.status === "expired" ||
+          order.status === "cancelled"
+        ) {
+          throw new Error("Expired or cancelled orders cannot be approved");
+        }
+
         if (order.issued === true) {
           throw new Error("Order has already been issued");
         }
 
-        if (
-          order.stockReturned === true ||
-          order.stockDeducted !== true
-        ) {
-          throw new Error("Order stock is not available");
+        if (order.stockReturned === true) {
+          throw new Error("Order stock has already been returned");
         }
 
         if (order.warehouseStatus === "approved") {
           throw new Error("Order has already been approved");
         }
 
+        let itemUpdates = [];
+
+        // New orders have stockDeducted=false.
+        // Legacy orders may already have stockDeducted=true.
+        // Do not deduct stock again for legacy orders.
+        const alreadyReserved = order.stockDeducted === true;
+
+        if (!alreadyReserved) {
+          itemUpdates = await readOrderStockItems(
+            transaction,
+            order
+          );
+
+          // Check the stock for every item before writing.
+          for (const entry of itemUpdates) {
+            if (entry.currentStock < entry.quantity) {
+              throw new Error(
+                `Insufficient stock for ${
+                  entry.item.name || entry.itemId
+                }. Available: ${entry.currentStock}, Required: ${entry.quantity}`
+              );
+            }
+          }
+
+          // Reserve stock exactly once.
+          for (const entry of itemUpdates) {
+            transaction.update(entry.itemRef, {
+              currentStock:
+                entry.currentStock - entry.quantity,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        }
+
         transaction.update(orderRef, {
           status: "warehouse_approved",
           warehouseStatus: "approved",
           warehouseApproved: true,
+
+          stockDeducted: true,
+          stockReturned: false,
+
+          stockReservedAt:
+            alreadyReserved
+              ? order.stockReservedAt || FieldValue.serverTimestamp()
+              : FieldValue.serverTimestamp(),
+
+          stockReservedBy:
+            alreadyReserved
+              ? order.stockReservedBy || getUserId(req)
+              : getUserId(req),
 
           warehouseApprovedAt: FieldValue.serverTimestamp(),
           warehouseApprovedBy: getUserId(req),
@@ -1487,7 +1549,7 @@ router.post(
 
       return res.json({
         success: true,
-        message: "Order approved by Warehouse",
+        message: "Order approved by Warehouse. Stock reserved successfully.",
       });
     } catch (error) {
       console.error("Warehouse approval error:", error);
@@ -1503,8 +1565,8 @@ router.post(
 
 // ======================================================
 // WAREHOUSE ISSUE
-// Do not deduct currentStock again.
-// Update totalStockOut only.
+// currentStock is NOT deducted again.
+// Only totalStockOut is updated.
 // ======================================================
 
 router.patch(
@@ -1546,47 +1608,13 @@ router.patch(
           throw new Error("Order stock is not available");
         }
 
-        const orderItems = Array.isArray(order.items)
-          ? order.items
-          : [];
+        const itemUpdates = await readOrderStockItems(
+          transaction,
+          order
+        );
 
-        if (orderItems.length === 0) {
-          throw new Error("Order has no items");
-        }
-
-        const itemUpdates = [];
-
-        // Read every item before performing writes.
-        for (const orderItem of orderItems) {
-          const itemId = orderItem.itemId || orderItem.id;
-          const quantity = Number(orderItem.quantity || 0);
-
-          if (
-            !itemId ||
-            !Number.isInteger(quantity) ||
-            quantity <= 0
-          ) {
-            throw new Error("Invalid order item");
-          }
-
-          const itemRef = warehouseItemsRef.doc(itemId);
-          const itemSnapshot = await transaction.get(itemRef);
-
-          if (!itemSnapshot.exists) {
-            throw new Error(
-              `Warehouse item not found: ${itemId}`
-            );
-          }
-
-          itemUpdates.push({
-            itemRef,
-            item: itemSnapshot.data(),
-            quantity,
-          });
-        }
-
-        // Current stock was already deducted at order creation.
-        // Only update totalStockOut here.
+        // Stock was deducted at approval.
+        // Do not change currentStock here.
         for (const entry of itemUpdates) {
           transaction.update(entry.itemRef, {
             totalStockOut:

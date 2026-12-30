@@ -1,61 +1,105 @@
 
 import express from "express";
 import { db } from "../firebaseAdmin.js";
-import { verifyToken } from "../middleware/authMiddleware.js";
+import {
+  verifyToken,
+  requireStationeryAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// GET all items that need reordering
-router.get("/", verifyToken, async (req, res) => {
+const itemsRef = db.collection("items");
+
+// Only Stationery Admin and Super Admin can access reorder management.
+router.use(verifyToken, requireStationeryAdmin);
+
+// GET ALL ITEMS THAT NEED REORDERING
+router.get("/", async (req, res) => {
   try {
-    const snapshot = await db.collection("items").get();
+    const snapshot = await itemsRef.get();
 
-    const reorderItems = snapshot.docs
-      .map((doc) => {
-        const item = doc.data();
+    const reorderItems = [];
 
-        const openingStock = Number(item.openingStock || 0);
-        const receivedIn = Number(item.receivedIn || 0);
-        const issuedOut = Number(item.issuedOut || 0);
+    snapshot.docs.forEach((doc) => {
+      const item = doc.data();
 
-        const currentBalance =
-          openingStock + receivedIn - issuedOut;
+      // Exclude deleted and inactive items.
+      if (
+        item.isDeleted === true ||
+        item.isActive !== true
+      ) {
+        return;
+      }
 
-        const reorderLevel =
-          item.reorderLevel === null ||
-          item.reorderLevel === undefined ||
-          item.reorderLevel === ""
-            ? null
-            : Number(item.reorderLevel);
+      const openingStock = Number(item.openingStock ?? 0);
+      const receivedIn = Number(item.receivedIn ?? 0);
+      const issuedOut = Number(item.issuedOut ?? 0);
 
-        return {
+      // Validate stock values.
+      if (
+        !Number.isFinite(openingStock) ||
+        !Number.isFinite(receivedIn) ||
+        !Number.isFinite(issuedOut)
+      ) {
+        console.error(
+          `Invalid stock values for item: ${doc.id}`
+        );
+        return;
+      }
+
+      const currentBalance =
+        openingStock + receivedIn - issuedOut;
+
+      const rawReorderLevel = item.reorderLevel;
+
+      const reorderLevel =
+        rawReorderLevel === null ||
+        rawReorderLevel === undefined ||
+        rawReorderLevel === ""
+          ? null
+          : Number(rawReorderLevel);
+
+      if (
+        reorderLevel !== null &&
+        (
+          !Number.isFinite(reorderLevel) ||
+          reorderLevel < 0
+        )
+      ) {
+        console.error(
+          `Invalid reorder level for item: ${doc.id}`
+        );
+        return;
+      }
+
+      // Items without a reorder level are excluded.
+      if (reorderLevel === null) {
+        return;
+      }
+
+      // Include items at or below reorder level.
+      if (currentBalance <= reorderLevel) {
+        reorderItems.push({
           id: doc.id,
-          name: item.name,
-          unit: item.unit,
+          name: item.name || "",
+          unit: item.unit || "",
           currentBalance,
           reorderLevel,
-          isActive: item.isActive !== false,
-          isDeleted: item.isDeleted === true,
-          shortage:
-            reorderLevel !== null
-              ? Math.max(0, reorderLevel - currentBalance)
-              : 0,
-          status:
-            reorderLevel === null
-              ? "Not Set"
-              : currentBalance <= reorderLevel
-                ? "Reorder Required"
-                : "Sufficient",
-        };
-      })
-      .filter(
-        (item) =>
-          !item.isDeleted &&
-          item.isActive &&
-          item.reorderLevel !== null &&
-          item.currentBalance <= item.reorderLevel
-      )
-      .sort((a, b) => a.currentBalance - b.currentBalance);
+
+          shortage: Math.max(
+            0,
+            reorderLevel - currentBalance
+          ),
+
+          status: "Reorder Required",
+        });
+      }
+    });
+
+    // Sort lowest stock first.
+    reorderItems.sort(
+      (a, b) => a.currentBalance - b.currentBalance
+    );
 
     return res.status(200).json({
       success: true,
@@ -67,7 +111,7 @@ router.get("/", verifyToken, async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Failed to load reorder items",
+      message: "Failed to load reorder items.",
     });
   }
 });

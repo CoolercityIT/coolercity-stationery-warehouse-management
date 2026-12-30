@@ -50,6 +50,7 @@ router.get("/", async (req, res) => {
 // POST: Create Firebase Auth account and Firestore profile
 router.post("/", async (req, res) => {
   let createdUid = null;
+  let profileCreated = false;
 
   try {
     const {
@@ -162,14 +163,12 @@ router.post("/", async (req, res) => {
     // Link customer login to existing customer record.
     if (role === "customer") {
       userProfile.customerId = customerId;
-
       userProfile.customerCode = customerData.customerCode || "";
-
-      userProfile.customerName =
-        customerData.customerName || "";
+      userProfile.customerName = customerData.customerName || "";
     }
 
     await db.collection("users").doc(createdUid).set(userProfile);
+    profileCreated = true;
 
     // Save login UID in customer document for future reference.
     if (role === "customer") {
@@ -190,21 +189,27 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Create user error:", error);
 
-    // Roll back Firebase Authentication account if profile creation fails.
+    // Roll back partially created records if account creation fails.
     if (createdUid) {
       try {
+        if (profileCreated) {
+          await db.collection("users").doc(createdUid).delete();
+        }
+
         await adminAuth.deleteUser(createdUid);
-      } catch (deleteError) {
-        console.error("User rollback error:", deleteError);
+      } catch (rollbackError) {
+        console.error("User rollback error:", rollbackError);
       }
     }
 
-    return res.status(400).json({
+    const isDuplicateEmail =
+      error.code === "auth/email-already-exists";
+
+    return res.status(isDuplicateEmail ? 409 : 500).json({
       success: false,
-      message:
-        error.code === "auth/email-already-exists"
-          ? "This email address is already registered."
-          : error.message || "Failed to create user.",
+      message: isDuplicateEmail
+        ? "This email address is already registered."
+        : "Failed to create user. Please try again.",
     });
   }
 });
@@ -213,6 +218,7 @@ router.post("/", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const { id } = req.params;
+
     const {
       name,
       role,
@@ -245,6 +251,14 @@ router.put("/:id", async (req, res) => {
     }
 
     const currentUser = userDoc.data();
+
+    // Prevent Super Admin from removing their own Super Admin role.
+    if (id === req.user.uid && role !== "superAdmin") {
+      return res.status(400).json({
+        success: false,
+        message: "You cannot change your own Super Admin role.",
+      });
+    }
 
     // Validate customer selection if role is customer.
     let customerData = null;
@@ -299,6 +313,7 @@ router.put("/:id", async (req, res) => {
       }
     }
 
+    // Update Firebase Authentication display name.
     await adminAuth.updateUser(id, {
       displayName: name.trim(),
     });
@@ -340,6 +355,7 @@ router.put("/:id", async (req, res) => {
 
     await userRef.update(updateData);
 
+    // Remove previous customer login reference when changing customers.
     if (
       role === "customer" &&
       currentUser.customerId &&
@@ -362,6 +378,7 @@ router.put("/:id", async (req, res) => {
       }
     }
 
+    // Save new customer login reference.
     if (role === "customer") {
       await db.collection("customers").doc(customerId).update({
         loginUid: id,
@@ -376,9 +393,9 @@ router.put("/:id", async (req, res) => {
   } catch (error) {
     console.error("Update user error:", error);
 
-    return res.status(400).json({
+    return res.status(500).json({
       success: false,
-      message: error.message || "Failed to update user.",
+      message: "Failed to update user details. Please try again.",
     });
   }
 });
@@ -396,6 +413,7 @@ router.patch("/:id/status", async (req, res) => {
       });
     }
 
+    // Prevent deactivating the currently logged-in account.
     if (id === req.user.uid && !isActive) {
       return res.status(400).json({
         success: false,
@@ -429,9 +447,9 @@ router.patch("/:id/status", async (req, res) => {
   } catch (error) {
     console.error("Update user status error:", error);
 
-    return res.status(400).json({
+    return res.status(500).json({
       success: false,
-      message: error.message || "Failed to update user status.",
+      message: "Failed to update user status. Please try again.",
     });
   }
 });
@@ -440,8 +458,6 @@ router.patch("/:id/status", async (req, res) => {
 router.delete("/:id", async (req, res) => {
   try {
     const { id } = req.params;
-
-    console.log("Delete request received for UID:", id);
 
     // Prevent deleting the currently logged-in account.
     if (id === req.user.uid) {
@@ -458,7 +474,6 @@ router.delete("/:id", async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "No Firestore user profile found for this UID.",
-        uid: id,
       });
     }
 
@@ -468,7 +483,6 @@ router.delete("/:id", async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "This user has already been deleted.",
-        uid: id,
       });
     }
 
@@ -509,11 +523,11 @@ router.delete("/:id", async (req, res) => {
       message: "User deleted successfully.",
     });
   } catch (error) {
-    console.error("Error deleting user:", error);
+    console.error("Delete user error:", error);
 
     return res.status(500).json({
       success: false,
-      message: error.message || "Failed to delete user.",
+      message: "Failed to delete user. Please try again.",
     });
   }
 });

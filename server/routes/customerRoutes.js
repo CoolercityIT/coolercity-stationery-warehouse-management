@@ -1,79 +1,189 @@
 
 import express from "express";
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../firebaseAdmin.js";
+import {
+  verifyToken,
+  requireReceiptingAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 const customersRef = db.collection("customers");
 const counterRef = db.collection("systemCounters").doc("customerCode");
 
-// Convert values to trimmed strings.
+// ======================================================
+// AUTHORIZATION
+// ======================================================
+
+router.use(verifyToken, requireReceiptingAdmin);
+
+// ======================================================
+// HELPERS
+// ======================================================
+
 const clean = (value) =>
   typeof value === "string" ? value.trim() : "";
 
-// Generate the next customer code safely using a Firestore transaction.
-const generateCustomerCode = async () => {
-  return db.runTransaction(async (transaction) => {
-    const counterDoc = await transaction.get(counterRef);
+const cleanShopCode = (value) =>
+  clean(value).toUpperCase();
 
-    let lastNumber = 0;
+const getCustomerFields = (data) => {
+  const shopName = clean(data.shopName);
 
-    if (counterDoc.exists) {
-      lastNumber = Number(counterDoc.data().lastNumber) || 0;
-    } else {
-      // If the counter does not exist yet, check existing customer codes.
-      // This preserves the sequence when upgrading an existing database.
-      const customersSnapshot = await transaction.get(customersRef);
+  return {
+    customerName: clean(data.customerName) || shopName,
+    shopCode: cleanShopCode(data.shopCode),
+    shopName,
 
-      customersSnapshot.docs.forEach((doc) => {
-        const code = clean(doc.data().customerCode);
-        const match = code.match(/^CUS(\d+)$/i);
+    contactPerson: clean(data.contactPerson),
+    contactNumber: clean(data.contactNumber),
 
-        if (match) {
-          lastNumber = Math.max(lastNumber, Number(match[1]));
-        }
-      });
+    email: clean(data.email).toLowerCase(),
+
+    vatRegistrationNo: clean(data.vatRegistrationNo),
+    tinNumber: clean(data.tinNumber),
+
+    address: clean(data.address),
+
+    isActive: data.isActive !== false,
+  };
+};
+
+const validateCustomer = (customer) => {
+  if (!customer.shopCode) {
+    return "Shop code is required.";
+  }
+
+  if (!/^[A-Z0-9_-]{2,30}$/.test(customer.shopCode)) {
+    return "Shop code must contain 2-30 letters, numbers, hyphens or underscores.";
+  }
+
+  if (!customer.shopName) {
+    return "Shop name is required.";
+  }
+
+  if (customer.shopName.length > 150) {
+    return "Shop name cannot exceed 150 characters.";
+  }
+
+  if (customer.customerName.length > 150) {
+    return "Customer name cannot exceed 150 characters.";
+  }
+
+  if (customer.contactPerson.length > 150) {
+    return "Contact person name cannot exceed 150 characters.";
+  }
+
+  if (customer.contactNumber.length > 50) {
+    return "Contact number cannot exceed 50 characters.";
+  }
+
+  if (customer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email)) {
+    return "Please enter a valid email address.";
+  }
+
+  if (customer.email.length > 150) {
+    return "Email cannot exceed 150 characters.";
+  }
+
+  if (customer.vatRegistrationNo.length > 100) {
+    return "VAT registration number cannot exceed 100 characters.";
+  }
+
+  if (customer.tinNumber.length > 100) {
+    return "TIN number cannot exceed 100 characters.";
+  }
+
+  if (customer.address.length > 1000) {
+    return "Address cannot exceed 1000 characters.";
+  }
+
+  return null;
+};
+
+// ======================================================
+// CUSTOMER CODE GENERATION
+// ======================================================
+
+// Generates customer codes such as CUS001, CUS002.
+// Uses a Firestore transaction to prevent duplicate codes.
+
+const getNextCustomerCode = async (transaction) => {
+  const counterSnapshot = await transaction.get(counterRef);
+
+  let lastNumber = counterSnapshot.exists
+    ? Number(counterSnapshot.data().lastNumber || 0)
+    : 0;
+
+  // Preserve the existing sequence when upgrading
+  // a database that does not yet have a counter.
+  if (!counterSnapshot.exists) {
+    const existingCustomers = await transaction.get(customersRef);
+
+    for (const doc of existingCustomers.docs) {
+      const code = clean(doc.data().customerCode);
+      const match = code.match(/^CUS(\d+)$/i);
+
+      if (match) {
+        lastNumber = Math.max(
+          lastNumber,
+          Number(match[1])
+        );
+      }
     }
+  }
 
-    const nextNumber = lastNumber + 1;
-    const customerCode = `CUS${String(nextNumber).padStart(3, "0")}`;
+  const nextNumber = lastNumber + 1;
 
-    transaction.set(counterRef, {
-      lastNumber: nextNumber,
-      updatedAt: new Date(),
-    });
+  const customerCode = `CUS${String(nextNumber).padStart(3, "0")}`;
 
-    return customerCode;
+  transaction.set(counterRef, {
+    lastNumber: nextNumber,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return customerCode;
+};
+
+// ======================================================
+// CHECK DUPLICATE SHOP CODE
+// ======================================================
+
+const findDuplicateShopCode = async (
+  transaction,
+  shopCode,
+  excludedCustomerId = null
+) => {
+  const snapshot = await transaction.get(
+    customersRef.where("shopCode", "==", shopCode)
+  );
+
+  return snapshot.docs.find((doc) => {
+    if (doc.id === excludedCustomerId) return false;
+
+    return doc.data().isDeleted !== true;
   });
 };
 
-// Fields accepted from the Customer Management form.
-const getCustomerFields = (data) => ({
-  customerName: clean(data.customerName),
-  shopCode: clean(data.shopCode),
-  shopName: clean(data.shopName),
-  contactPerson: clean(data.contactPerson),
-  contactNumber: clean(data.contactNumber),
-  email: clean(data.email),
-  vatRegistrationNo: clean(data.vatRegistrationNo),
-  tinNumber: clean(data.tinNumber),
-  address: clean(data.address),
-  isActive: data.isActive !== false,
-});
+// ======================================================
+// GET ALL CUSTOMERS
+// ======================================================
 
-// GET: Retrieve all customers.
 router.get("/", async (req, res) => {
   try {
-    const snapshot = await customersRef.orderBy("customerName").get();
+    const snapshot = await customersRef
+      .orderBy("customerName")
+      .get();
 
     const customers = snapshot.docs
       .map((doc) => ({
         id: doc.id,
         ...doc.data(),
       }))
-      .filter((customer) => !customer.isDeleted);
+      .filter((customer) => customer.isDeleted !== true);
 
-    res.json({
+    return res.json({
       success: true,
       count: customers.length,
       customers,
@@ -81,26 +191,31 @@ router.get("/", async (req, res) => {
   } catch (error) {
     console.error("Get customers error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve customers.",
     });
   }
 });
 
-// GET: Retrieve one customer.
+// ======================================================
+// GET ONE CUSTOMER
+// ======================================================
+
 router.get("/:id", async (req, res) => {
   try {
-    const doc = await customersRef.doc(req.params.id).get();
+    const doc = await customersRef
+      .doc(req.params.id)
+      .get();
 
-    if (!doc.exists || doc.data().isDeleted) {
+    if (!doc.exists || doc.data().isDeleted === true) {
       return res.status(404).json({
         success: false,
         message: "Customer not found.",
       });
     }
 
-    res.json({
+    return res.json({
       success: true,
       customer: {
         id: doc.id,
@@ -110,87 +225,172 @@ router.get("/:id", async (req, res) => {
   } catch (error) {
     console.error("Get customer error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve customer.",
     });
   }
 });
 
-// POST: Create a customer with an automatically generated code.
+// ======================================================
+// CREATE CUSTOMER
+// ======================================================
+
 router.post("/", async (req, res) => {
   try {
-    const customerCode = await generateCustomerCode();
+    const customerFields = getCustomerFields(req.body);
 
-    const customer = {
-      ...getCustomerFields(req.body),
-      customerCode,
-      isDeleted: false,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+    const validationError = validateCustomer(customerFields);
 
-    const docRef = await customersRef.add(customer);
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
+    }
 
-    res.status(201).json({
+    const docRef = customersRef.doc();
+
+    const customer = await db.runTransaction(async (transaction) => {
+      const duplicate = await findDuplicateShopCode(
+        transaction,
+        customerFields.shopCode
+      );
+
+      if (duplicate) {
+        throw new Error(
+          `Shop code ${customerFields.shopCode} already exists.`
+        );
+      }
+
+      const customerCode = await getNextCustomerCode(transaction);
+
+      const newCustomer = {
+        ...customerFields,
+
+        customerCode,
+
+        isDeleted: false,
+
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      transaction.set(docRef, newCustomer);
+
+      return {
+        id: docRef.id,
+        ...newCustomer,
+      };
+    });
+
+    return res.status(201).json({
       success: true,
       message: "Customer created successfully.",
-      customer: {
-        id: docRef.id,
-        ...customer,
-      },
+      customer,
     });
   } catch (error) {
     console.error("Create customer error:", error);
 
-    res.status(500).json({
+    const isDuplicate = error.message?.includes("already exists");
+
+    return res.status(isDuplicate ? 409 : 500).json({
       success: false,
-      message: "Failed to create customer.",
+      message: isDuplicate
+        ? error.message
+        : "Failed to create customer.",
     });
   }
 });
 
-// PUT: Update a customer.
-// The existing customer code is preserved and cannot be changed here.
+// ======================================================
+// UPDATE CUSTOMER
+// Customer code and login association are preserved.
+// ======================================================
+
 router.put("/:id", async (req, res) => {
   try {
     const docRef = customersRef.doc(req.params.id);
-    const existingDoc = await docRef.get();
 
-    if (!existingDoc.exists || existingDoc.data().isDeleted) {
+    const updatedFields = getCustomerFields(req.body);
+
+    const validationError = validateCustomer(updatedFields);
+
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
+    }
+
+    const updatedCustomer = await db.runTransaction(
+      async (transaction) => {
+        const existingDoc = await transaction.get(docRef);
+
+        if (
+          !existingDoc.exists ||
+          existingDoc.data().isDeleted === true
+        ) {
+          throw new Error("CUSTOMER_NOT_FOUND");
+        }
+
+        const duplicate = await findDuplicateShopCode(
+          transaction,
+          updatedFields.shopCode,
+          req.params.id
+        );
+
+        if (duplicate) {
+          throw new Error(
+            `Shop code ${updatedFields.shopCode} already exists.`
+          );
+        }
+
+        const updateData = {
+          ...updatedFields,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+
+        transaction.update(docRef, updateData);
+
+        return {
+          id: req.params.id,
+          ...existingDoc.data(),
+          ...updateData,
+        };
+      }
+    );
+
+    return res.json({
+      success: true,
+      message: "Customer updated successfully.",
+      customer: updatedCustomer,
+    });
+  } catch (error) {
+    console.error("Update customer error:", error);
+
+    if (error.message === "CUSTOMER_NOT_FOUND") {
       return res.status(404).json({
         success: false,
         message: "Customer not found.",
       });
     }
 
-    const updatedCustomer = {
-      ...getCustomerFields(req.body),
-      updatedAt: new Date(),
-    };
+    const isDuplicate = error.message?.includes("already exists");
 
-    await docRef.update(updatedCustomer);
-
-    res.json({
-      success: true,
-      message: "Customer updated successfully.",
-      customer: {
-        id: req.params.id,
-        ...existingDoc.data(),
-        ...updatedCustomer,
-      },
-    });
-  } catch (error) {
-    console.error("Update customer error:", error);
-
-    res.status(500).json({
+    return res.status(isDuplicate ? 409 : 500).json({
       success: false,
-      message: "Failed to update customer.",
+      message: isDuplicate
+        ? error.message
+        : "Failed to update customer.",
     });
   }
 });
 
-// PATCH: Activate or deactivate a customer.
+// ======================================================
+// ACTIVATE / DEACTIVATE CUSTOMER
+// ======================================================
+
 router.patch("/:id/status", async (req, res) => {
   try {
     const { isActive } = req.body;
@@ -205,7 +405,7 @@ router.patch("/:id/status", async (req, res) => {
     const docRef = customersRef.doc(req.params.id);
     const doc = await docRef.get();
 
-    if (!doc.exists || doc.data().isDeleted) {
+    if (!doc.exists || doc.data().isDeleted === true) {
       return res.status(404).json({
         success: false,
         message: "Customer not found.",
@@ -214,30 +414,37 @@ router.patch("/:id/status", async (req, res) => {
 
     await docRef.update({
       isActive,
-      updatedAt: new Date(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
 
-    res.json({
+    return res.json({
       success: true,
-      message: "Customer status updated successfully.",
+      message: isActive
+        ? "Customer activated successfully."
+        : "Customer deactivated successfully.",
     });
   } catch (error) {
     console.error("Update customer status error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to update customer status.",
     });
   }
 });
 
-// DELETE: Soft-delete a customer to preserve historical records.
+// ======================================================
+// SOFT DELETE CUSTOMER
+// Historical orders and invoices are preserved.
+// ======================================================
+
 router.delete("/:id", async (req, res) => {
   try {
     const docRef = customersRef.doc(req.params.id);
+
     const doc = await docRef.get();
 
-    if (!doc.exists || doc.data().isDeleted) {
+    if (!doc.exists || doc.data().isDeleted === true) {
       return res.status(404).json({
         success: false,
         message: "Customer not found.",
@@ -247,17 +454,18 @@ router.delete("/:id", async (req, res) => {
     await docRef.update({
       isDeleted: true,
       isActive: false,
-      updatedAt: new Date(),
+      deletedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
 
-    res.json({
+    return res.json({
       success: true,
       message: "Customer deleted successfully.",
     });
   } catch (error) {
     console.error("Delete customer error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to delete customer.",
     });

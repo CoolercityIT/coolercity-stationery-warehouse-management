@@ -3,82 +3,124 @@ import express from "express";
 import { db, adminAuth } from "../firebaseAdmin.js";
 import {
   verifyToken,
-  requireAdmin,
+  requireStationeryAdmin,
 } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// All department management routes require administrator access.
-router.use(verifyToken, requireAdmin);
+const departmentsRef = db.collection("departments");
+const usersRef = db.collection("users");
 
-// GET: List all departments
+router.use(verifyToken, requireStationeryAdmin);
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const clean = (value) =>
+  typeof value === "string" ? value.trim() : "";
+
+const normalizeEmail = (value) => clean(value).toLowerCase();
+
+const isValidEmail = (email) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+const findDuplicateDepartmentName = async (
+  departmentName,
+  excludedId = null
+) => {
+  const snapshot = await departmentsRef.get();
+
+  return snapshot.docs.some((doc) => {
+    if (doc.id === excludedId) return false;
+
+    const data = doc.data();
+
+    return (
+      data.isDeleted !== true &&
+      clean(data.departmentName).toLowerCase() ===
+        departmentName.toLowerCase()
+    );
+  });
+};
+
+// --------------------------------------------------
+// GET: LIST ALL DEPARTMENTS
+// --------------------------------------------------
+
 router.get("/", async (req, res) => {
   try {
-    const snapshot = await db
-      .collection("departments")
+    const snapshot = await departmentsRef
       .orderBy("departmentName")
       .get();
 
-    const departments = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    const departments = snapshot.docs
+      .filter((doc) => doc.data().isDeleted !== true)
+      .map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       departments,
     });
   } catch (error) {
     console.error("Get departments error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve departments",
     });
   }
 });
 
-// POST: Create a department and its shared login account
+// --------------------------------------------------
+// POST: CREATE DEPARTMENT AND SHARED LOGIN ACCOUNT
+// --------------------------------------------------
+
 router.post("/", async (req, res) => {
   let createdUserUid = null;
 
   try {
-    const {
-      departmentName,
-      email,
-      password,
-    } = req.body;
+    const departmentName = clean(req.body.departmentName);
+    const email = normalizeEmail(req.body.email);
+    const password = req.body.password;
 
-    if (
-      !departmentName?.trim() ||
-      !email?.trim() ||
-      !password
-    ) {
+    if (!departmentName || !email || !password) {
       return res.status(400).json({
         success: false,
-        message: "Department name, email and password are required",
+        message:
+          "Department name, email and password are required",
       });
     }
 
-    if (password.length < 8) {
+    if (departmentName.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Department name cannot exceed 100 characters",
+      });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid email address",
+      });
+    }
+
+    if (
+      typeof password !== "string" ||
+      password.length < 8
+    ) {
       return res.status(400).json({
         success: false,
         message: "Password must contain at least 8 characters",
       });
     }
 
-    const normalizedName = departmentName.trim();
-    const normalizedEmail = email.trim().toLowerCase();
-
-    // Check for an existing department name
-    const existingDepartments = await db
-      .collection("departments")
-      .get();
-
-    const duplicateName = existingDepartments.docs.some(
-      (doc) =>
-        doc.data().departmentName?.toLowerCase() ===
-        normalizedName.toLowerCase()
+    const duplicateName = await findDuplicateDepartmentName(
+      departmentName
     );
 
     if (duplicateName) {
@@ -88,56 +130,66 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Create Firebase Authentication account
+    // Create Firebase Authentication account.
     const authUser = await adminAuth.createUser({
-      email: normalizedEmail,
+      email,
       password,
-      displayName: normalizedName,
+      displayName: departmentName,
       disabled: false,
     });
 
     createdUserUid = authUser.uid;
 
-    // Create Firestore department and user documents
-    const departmentRef = db.collection("departments").doc();
+    const departmentRef = departmentsRef.doc();
+    const userRef = usersRef.doc(authUser.uid);
+    const now = new Date();
 
+    // Create both Firestore documents together.
     const batch = db.batch();
 
     batch.set(departmentRef, {
-      departmentName: normalizedName,
-      email: normalizedEmail,
+      departmentName,
+      email,
       authUid: authUser.uid,
       isActive: true,
-      createdAt: new Date(),
+      isDeleted: false,
+      createdAt: now,
       createdBy: req.user.uid,
+      updatedAt: now,
     });
 
-    batch.set(db.collection("users").doc(authUser.uid), {
+    batch.set(userRef, {
       uid: authUser.uid,
-      email: normalizedEmail,
+      name: departmentName,
+      email,
       role: "department",
       departmentId: departmentRef.id,
       isActive: true,
-      createdAt: new Date(),
+      isDeleted: false,
+      createdAt: now,
       createdBy: req.user.uid,
+      updatedAt: now,
     });
 
     await batch.commit();
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
-      message: "Department and login account created successfully",
+      message:
+        "Department and login account created successfully",
       department: {
         id: departmentRef.id,
-        departmentName: normalizedName,
-        email: normalizedEmail,
+        departmentName,
+        email,
+        authUid: authUser.uid,
         isActive: true,
       },
     });
   } catch (error) {
     console.error("Create department error:", error);
 
-    // Remove the Firebase account if Firestore creation failed
+    // Roll back the Firebase Authentication account
+    // if Firestore creation failed.
     if (createdUserUid) {
       try {
         await adminAuth.deleteUser(createdUserUid);
@@ -149,22 +201,29 @@ router.post("/", async (req, res) => {
       }
     }
 
-    const duplicateEmail =
-      error.code === "auth/email-already-exists";
+    if (error.code === "auth/email-already-exists") {
+      return res.status(409).json({
+        success: false,
+        message: "This email address is already registered",
+      });
+    }
 
-    res.status(duplicateEmail ? 409 : 500).json({
+    return res.status(500).json({
       success: false,
-      message: duplicateEmail
-        ? "This email address is already registered"
-        : "Failed to create department",
+      message: "Failed to create department",
     });
   }
 });
 
-// PATCH: Activate or deactivate a department
+// --------------------------------------------------
+// PATCH: ACTIVATE OR DEACTIVATE DEPARTMENT
+// --------------------------------------------------
 
-// PATCH: Activate or deactivate a department
 router.patch("/:id/status", async (req, res) => {
+  let authUid = null;
+  let previousDisabledStatus = null;
+  let authStatusChanged = false;
+
   try {
     const { isActive } = req.body;
 
@@ -175,10 +234,7 @@ router.patch("/:id/status", async (req, res) => {
       });
     }
 
-    const departmentRef = db
-      .collection("departments")
-      .doc(req.params.id);
-
+    const departmentRef = departmentsRef.doc(req.params.id);
     const departmentDoc = await departmentRef.get();
 
     if (!departmentDoc.exists) {
@@ -190,43 +246,72 @@ router.patch("/:id/status", async (req, res) => {
 
     const department = departmentDoc.data();
 
-    if (!department.email) {
-      return res.status(400).json({
+    if (department.isDeleted === true) {
+      return res.status(404).json({
         success: false,
-        message: "Department email is missing",
+        message: "Department not found",
       });
     }
 
-    // Find the actual Firebase Authentication user by email.
-    const authUser = await adminAuth.getUserByEmail(
-      department.email.trim().toLowerCase()
-    );
+    // Prefer the stored Firebase UID.
+    let authUser;
 
-    const actualUid = authUser.uid;
+    try {
+      if (department.authUid) {
+        authUser = await adminAuth.getUser(department.authUid);
+      } else {
+        authUser = await adminAuth.getUserByEmail(
+          normalizeEmail(department.email)
+        );
+      }
+    } catch (lookupError) {
+      if (lookupError.code !== "auth/user-not-found") {
+        throw lookupError;
+      }
 
-    // Update Firebase Authentication account status.
-    await adminAuth.updateUser(actualUid, {
+      // Support older department records that may have
+      // an outdated or missing authUid.
+      if (!department.email) {
+        throw lookupError;
+      }
+
+      authUser = await adminAuth.getUserByEmail(
+        normalizeEmail(department.email)
+      );
+    }
+
+    authUid = authUser.uid;
+    previousDisabledStatus = authUser.disabled;
+
+    // Update Firebase Authentication.
+    await adminAuth.updateUser(authUid, {
       disabled: !isActive,
     });
 
-    // Synchronize the department and user documents.
+    authStatusChanged = true;
+
+    const now = new Date();
     const batch = db.batch();
 
     batch.update(departmentRef, {
-      authUid: actualUid,
+      authUid,
       isActive,
-      updatedAt: new Date(),
+      updatedAt: now,
+      updatedBy: req.user.uid,
     });
 
     batch.set(
-      db.collection("users").doc(actualUid),
+      usersRef.doc(authUid),
       {
-        uid: actualUid,
-        email: department.email,
+        uid: authUid,
+        name: department.departmentName,
+        email: normalizeEmail(department.email || authUser.email),
         role: "department",
         departmentId: departmentRef.id,
         isActive,
-        updatedAt: new Date(),
+        isDeleted: false,
+        updatedAt: now,
+        updatedBy: req.user.uid,
       },
       { merge: true }
     );
@@ -242,15 +327,34 @@ router.patch("/:id/status", async (req, res) => {
   } catch (error) {
     console.error("Update department status error:", error);
 
+    // Attempt to restore the previous Firebase status
+    // if the Firestore update failed.
+    if (authStatusChanged && authUid) {
+      try {
+        await adminAuth.updateUser(authUid, {
+          disabled: previousDisabledStatus,
+        });
+      } catch (rollbackError) {
+        console.error(
+          "Firebase status rollback failed:",
+          rollbackError.message
+        );
+      }
+    }
+
+    if (error.code === "auth/user-not-found") {
+      return res.status(404).json({
+        success: false,
+        message:
+          "No Firebase Authentication account was found for this department.",
+      });
+    }
+
     return res.status(500).json({
       success: false,
-      message:
-        error.code === "auth/user-not-found"
-          ? "No Firebase Authentication account was found for this department email. Check that the backend uses the correct Firebase project."
-          : "Failed to update department status",
+      message: "Failed to update department status",
     });
   }
 });
-
 
 export default router;

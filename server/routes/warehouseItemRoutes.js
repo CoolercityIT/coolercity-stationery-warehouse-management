@@ -14,6 +14,12 @@ router.use(verifyToken);
 const warehouseItemsRef = db.collection("warehouseItems");
 const ordersRef = db.collection("customerOrders");
 
+const warehouseAdminRoles = [
+  "admin",
+  "superAdmin",
+  "warehouseAdmin",
+];
+
 // ======================================================
 // HELPERS
 // ======================================================
@@ -42,8 +48,17 @@ const getDateMilliseconds = (value) => {
   return Number.isNaN(parsed) ? 0 : parsed;
 };
 
+const isNonNegativeNumber = (value) =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= 0;
+
+const isOptionalString = (value) =>
+  value === undefined ||
+  (typeof value === "string" && value.length <= 250);
+
 // ======================================================
-// EXPIRE UNPAID ORDERS AND RESTORE WAREHOUSE STOCK
+// EXPIRE UNPAID ORDERS AND RESTORE LEGACY STOCK
 // ======================================================
 
 const expirePendingOrders = async () => {
@@ -61,25 +76,21 @@ const expirePendingOrders = async () => {
 
       const order = orderSnapshot.data();
 
-      // Only process orders awaiting payment.
       if (order.status !== "awaiting_payment") return;
-
-      // Do not expire orders with submitted payment details.
       if (order.paymentSubmitted === true) return;
-
-      // Prevent duplicate stock restoration.
       if (order.stockReturned === true) return;
 
       const deadline = getDateMilliseconds(
         order.paymentDeadline
       );
 
-      // Payment deadline must have passed.
       if (!deadline || Date.now() <= deadline) return;
 
       const itemQuantities = new Map();
 
-      // Collect quantities only if stock was deducted.
+      // Restore stock only for legacy orders that actually
+      // deducted stock. New orders should not deduct stock
+      // while awaiting payment.
       if (order.stockDeducted === true) {
         const orderItems = Array.isArray(order.items)
           ? order.items
@@ -98,7 +109,9 @@ const expirePendingOrders = async () => {
             quantity <= 0
           ) {
             throw new Error(
-              `Invalid item in expired order: ${order.orderNumber || orderDoc.id}`
+              `Invalid item in expired order: ${
+                order.orderNumber || orderDoc.id
+              }`
             );
           }
 
@@ -109,12 +122,11 @@ const expirePendingOrders = async () => {
         }
       }
 
-      // Read every warehouse item before writing.
       const itemUpdates = [];
 
+      // Read all documents before writing.
       for (const [itemId, quantity] of itemQuantities) {
         const itemRef = warehouseItemsRef.doc(itemId);
-
         const itemSnapshot = await transaction.get(itemRef);
 
         if (!itemSnapshot.exists) {
@@ -130,7 +142,6 @@ const expirePendingOrders = async () => {
         });
       }
 
-      // Restore stock.
       for (const entry of itemUpdates) {
         const item = entry.data;
 
@@ -147,20 +158,19 @@ const expirePendingOrders = async () => {
         });
       }
 
-      // Mark the order expired in the same transaction.
       transaction.update(orderRef, {
         status: "expired",
         paymentStatus: "expired",
-
         stockDeducted: false,
         stockReturned: true,
-
         expiredAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
 
       console.log(
-        `Expired order ${order.orderNumber || orderDoc.id}: stock restored`
+        `Expired order ${
+          order.orderNumber || orderDoc.id
+        }: stock restoration processed`
       );
     });
   }
@@ -173,85 +183,75 @@ const expirePendingOrders = async () => {
 const validateItem = (data, isUpdate = false) => {
   const errors = [];
 
-  // Item code
   if (!isUpdate || data.itemCode !== undefined) {
     if (
       typeof data.itemCode !== "string" ||
-      !data.itemCode.trim()
+      !data.itemCode.trim() ||
+      data.itemCode.length > 100
     ) {
-      errors.push("Item code is required");
+      errors.push("Valid item code is required");
     }
   }
 
-  // Item name
   if (!isUpdate || data.name !== undefined) {
     if (
       typeof data.name !== "string" ||
-      !data.name.trim()
+      !data.name.trim() ||
+      data.name.length > 200
     ) {
-      errors.push("Item name is required");
+      errors.push("Valid item name is required");
     }
   }
 
-  // Unit
   if (!isUpdate || data.unit !== undefined) {
     if (
       typeof data.unit !== "string" ||
-      !data.unit.trim()
+      !data.unit.trim() ||
+      data.unit.length > 50
     ) {
-      errors.push("Unit is required");
+      errors.push("Valid unit is required");
     }
   }
 
-  // Reorder level
-  if (data.reorderLevel !== undefined) {
-    if (
-      typeof data.reorderLevel !== "number" ||
-      !Number.isFinite(data.reorderLevel) ||
-      data.reorderLevel < 0
-    ) {
-      errors.push(
-        "Reorder level must be a non-negative number"
-      );
-    }
+  if (
+    data.reorderLevel !== undefined &&
+    !isNonNegativeNumber(data.reorderLevel)
+  ) {
+    errors.push(
+      "Reorder level must be a non-negative number"
+    );
   }
 
-  // Opening stock
-  if (data.openingStock !== undefined) {
-    if (
-      typeof data.openingStock !== "number" ||
-      !Number.isFinite(data.openingStock) ||
-      data.openingStock < 0
-    ) {
-      errors.push(
-        "Opening stock must be a non-negative number"
-      );
-    }
+  if (
+    data.openingStock !== undefined &&
+    !isNonNegativeNumber(data.openingStock)
+  ) {
+    errors.push(
+      "Opening stock must be a non-negative number"
+    );
   }
 
-  // Purchase price
-  if (!isUpdate || data.unitPrice !== undefined) {
-    if (
-      typeof data.unitPrice !== "number" ||
-      !Number.isFinite(data.unitPrice) ||
-      data.unitPrice < 0
-    ) {
-      errors.push(
-        "Purchase price must be a non-negative number"
-      );
-    }
+  if (
+    (!isUpdate || data.unitPrice !== undefined) &&
+    !isNonNegativeNumber(data.unitPrice)
+  ) {
+    errors.push(
+      "Purchase price must be a non-negative number"
+    );
   }
 
-  // Selling price
-  if (!isUpdate || data.sellingPrice !== undefined) {
-    if (
-      typeof data.sellingPrice !== "number" ||
-      !Number.isFinite(data.sellingPrice) ||
-      data.sellingPrice < 0
-    ) {
-      errors.push(
-        "Selling price must be a non-negative number"
-      );
+  if (
+    (!isUpdate || data.sellingPrice !== undefined) &&
+    !isNonNegativeNumber(data.sellingPrice)
+  ) {
+    errors.push(
+      "Selling price must be a non-negative number"
+    );
+  }
+
+  for (const field of ["category", "location", "barcode"]) {
+    if (!isOptionalString(data[field])) {
+      errors.push(`${field} must be a valid string`);
     }
   }
 
@@ -260,13 +260,27 @@ const validateItem = (data, isUpdate = false) => {
 
 // ======================================================
 // GET: RETRIEVE WAREHOUSE ITEMS
-// Expired unpaid orders are processed before loading items.
 // ======================================================
 
 router.get("/", async (req, res) => {
   try {
-    // Restore stock from expired unpaid orders.
-    await expirePendingOrders();
+    const role = req.user?.role;
+
+    const isWarehouseAdmin = warehouseAdminRoles.includes(role);
+    const isCustomer = role === "customer";
+
+    if (!isWarehouseAdmin && !isCustomer) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view warehouse items",
+      });
+    }
+
+    // Only authorized warehouse administrators can trigger
+    // the legacy expired-order restoration process.
+    if (isWarehouseAdmin) {
+      await expirePendingOrders();
+    }
 
     const snapshot = await warehouseItemsRef
       .orderBy("name")
@@ -280,7 +294,7 @@ router.get("/", async (req, res) => {
           return false;
         }
 
-        if (req.user?.role === "customer") {
+        if (isCustomer) {
           return item.isActive === true;
         }
 
@@ -289,10 +303,23 @@ router.get("/", async (req, res) => {
       .map((doc) => {
         const item = doc.data();
 
+        if (isCustomer) {
+          // Customer-facing fields only.
+          return {
+            id: doc.id,
+            itemCode: item.itemCode || "",
+            name: item.name || "",
+            unit: item.unit || "",
+            category: item.category || "",
+            sellingPrice: Number(item.sellingPrice ?? 0),
+            currentStock: Number(item.currentStock ?? 0),
+          };
+        }
+
+        // Full warehouse record for authorized administrators.
         return {
           id: doc.id,
           ...item,
-
           unitPrice: Number(item.unitPrice ?? 0),
           sellingPrice: Number(item.sellingPrice ?? 0),
         };
@@ -304,10 +331,7 @@ router.get("/", async (req, res) => {
       items,
     });
   } catch (error) {
-    console.error(
-      "Error fetching warehouse items:",
-      error
-    );
+    console.error("Error fetching warehouse items:", error);
 
     return res.status(500).json({
       success: false,
@@ -345,8 +369,11 @@ router.post("/", async (req, res) => {
       itemCode,
       name,
       unit,
+      category,
+      location,
       reorderLevel,
       openingStock,
+      barcode,
       unitPrice,
       sellingPrice,
     });
@@ -366,14 +393,13 @@ router.post("/", async (req, res) => {
     const duplicate = snapshot.docs.some((doc) => {
       const item = doc.data();
 
+      if (item.isDeleted === true) return false;
+
       return (
-        item.isDeleted !== true &&
-        (
-          (item.itemCode || "").toLowerCase() ===
-            code.toLowerCase() ||
-          (item.name || "").toLowerCase() ===
-            trimmedName.toLowerCase()
-        )
+        (item.itemCode || "").toLowerCase() ===
+          code.toLowerCase() ||
+        (item.name || "").toLowerCase() ===
+          trimmedName.toLowerCase()
       );
     });
 
@@ -392,8 +418,8 @@ router.post("/", async (req, res) => {
       name: trimmedName,
       unit: unit.trim(),
 
-      category: String(category).trim(),
-      location: String(location).trim(),
+      category: category.trim(),
+      location: location.trim(),
 
       reorderLevel,
 
@@ -405,30 +431,29 @@ router.post("/", async (req, res) => {
       totalStockOut: 0,
       currentStock: initialStock,
 
-      barcode: String(barcode).trim() || code,
+      barcode: barcode.trim() || code,
 
       isActive: true,
       isDeleted: false,
 
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     };
 
     const docRef = await warehouseItemsRef.add(newItem);
+
+    const createdDoc = await docRef.get();
 
     return res.status(201).json({
       success: true,
       message: "Warehouse item created successfully",
       item: {
         id: docRef.id,
-        ...newItem,
+        ...createdDoc.data(),
       },
     });
   } catch (error) {
-    console.error(
-      "Error creating warehouse item:",
-      error
-    );
+    console.error("Error creating warehouse item:", error);
 
     return res.status(500).json({
       success: false,
@@ -489,7 +514,7 @@ router.put("/:id", async (req, res) => {
       "location",
       "barcode",
     ]) {
-      if (typeof updates[field] === "string") {
+      if (updates[field] !== undefined) {
         updates[field] = updates[field].trim();
       }
     }
@@ -522,12 +547,12 @@ router.put("/:id", async (req, res) => {
 
         return (
           (
-            updates.itemCode &&
+            updates.itemCode !== undefined &&
             (other.itemCode || "").toLowerCase() ===
               updates.itemCode.toLowerCase()
           ) ||
           (
-            updates.name &&
+            updates.name !== undefined &&
             (other.name || "").toLowerCase() ===
               updates.name.toLowerCase()
           )
@@ -543,7 +568,7 @@ router.put("/:id", async (req, res) => {
       }
     }
 
-    updates.updatedAt = new Date();
+    updates.updatedAt = FieldValue.serverTimestamp();
 
     await itemRef.update(updates);
 
@@ -558,10 +583,7 @@ router.put("/:id", async (req, res) => {
       },
     });
   } catch (error) {
-    console.error(
-      "Error updating warehouse item:",
-      error
-    );
+    console.error("Error updating warehouse item:", error);
 
     return res.status(500).json({
       success: false,
@@ -600,7 +622,7 @@ router.patch("/:id/status", async (req, res) => {
 
     await itemRef.update({
       isActive,
-      updatedAt: new Date(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
 
     return res.status(200).json({
@@ -654,8 +676,8 @@ router.delete("/:id", async (req, res) => {
 
         transaction.update(itemRef, {
           isDeleted: true,
-          deletedAt: new Date(),
-          updatedAt: new Date(),
+          deletedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         });
 
         return {
@@ -670,10 +692,7 @@ router.delete("/:id", async (req, res) => {
       message: result.message,
     });
   } catch (error) {
-    console.error(
-      "Error deleting warehouse item:",
-      error
-    );
+    console.error("Error deleting warehouse item:", error);
 
     return res.status(500).json({
       success: false,

@@ -10,6 +10,45 @@ const router = express.Router();
 
 router.use(verifyToken, requireWarehouseAdmin);
 
+const MAX_RECEIVING_QUANTITY = 400;
+
+const isValidDate = (value) => {
+  if (typeof value !== "string") return false;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
+};
+
+const optionalText = (value, fieldName) => {
+  if (value === undefined || value === null) {
+    return "";
+  }
+
+  if (typeof value !== "string") {
+    throw new Error(`${fieldName} must be text.`);
+  }
+
+  return value.trim();
+};
+
+const safeNumber = (value, fieldName) => {
+  const number = Number(value);
+
+  if (!Number.isFinite(number) || number < 0) {
+    throw new Error(`${fieldName} contains invalid stock information.`);
+  }
+
+  return number;
+};
+
 // Create a receipt and generate sequential individual barcodes.
 router.post("/", async (req, res) => {
   try {
@@ -21,28 +60,48 @@ router.post("/", async (req, res) => {
       receivedBy,
       grnReference,
       remarks,
-    } = req.body;
+    } = req.body || {};
 
     const receivedQuantity = Number(quantity);
 
-    if (!itemId || !supplierId) {
+    if (
+      typeof itemId !== "string" ||
+      !itemId.trim() ||
+      typeof supplierId !== "string" ||
+      !supplierId.trim()
+    ) {
       return res.status(400).json({
         success: false,
         message: "Item and supplier are required.",
       });
     }
 
-    if (!receivedBy || !receivedBy.trim()) {
+    const receivedByValue = optionalText(
+      receivedBy,
+      "Received By"
+    );
+
+    if (!receivedByValue) {
       return res.status(400).json({
         success: false,
         message: "Received By is required.",
       });
     }
 
+    const grnReferenceValue = optionalText(
+      grnReference,
+      "GRN Reference"
+    );
+
+    const remarksValue = optionalText(
+      remarks,
+      "Remarks"
+    );
+
     if (
       !Number.isInteger(receivedQuantity) ||
       receivedQuantity <= 0 ||
-      receivedQuantity > 400
+      receivedQuantity > MAX_RECEIVING_QUANTITY
     ) {
       return res.status(400).json({
         success: false,
@@ -50,20 +109,41 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const itemRef = db.collection("warehouseItems").doc(itemId);
-    const supplierRef = db.collection("warehouseSuppliers").doc(supplierId);
-    const receiptRef = db.collection("warehouseReceipts").doc();
-    const transactionRef = db.collection("warehouseStockTransactions").doc();
+    if (
+      receiptDate !== undefined &&
+      receiptDate !== "" &&
+      !isValidDate(receiptDate)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid receipt date in YYYY-MM-DD format.",
+      });
+    }
 
-    // Each physical unit gets its own Firestore document.
-    const unitRefs = Array.from({ length: receivedQuantity }, () =>
-      db.collection("warehouseUnits").doc()
+    const itemRef = db
+      .collection("warehouseItems")
+      .doc(itemId.trim());
+
+    const supplierRef = db
+      .collection("warehouseSuppliers")
+      .doc(supplierId.trim());
+
+    const receiptRef = db
+      .collection("warehouseReceipts")
+      .doc();
+
+    const transactionRef = db
+      .collection("warehouseStockTransactions")
+      .doc();
+
+    const unitRefs = Array.from(
+      { length: receivedQuantity },
+      () => db.collection("warehouseUnits").doc()
     );
 
-    // Each item has its own sequential barcode counter.
     const counterRef = db
       .collection("warehouseBarcodeCounters")
-      .doc(itemId);
+      .doc(itemId.trim());
 
     const receiptNumber = `WR-${Date.now()}-${receiptRef.id
       .slice(0, 6)
@@ -72,13 +152,17 @@ router.post("/", async (req, res) => {
     let barcodeRecords = [];
 
     await db.runTransaction(async (transaction) => {
-      // Read all documents before performing any writes.
+      // Read all documents before performing writes.
       const itemSnapshot = await transaction.get(itemRef);
       const supplierSnapshot = await transaction.get(supplierRef);
       const counterSnapshot = await transaction.get(counterRef);
 
-      if (!itemSnapshot.exists || itemSnapshot.data().isDeleted === true) {
-        throw new Error("Warehouse item not found.");
+      if (
+        !itemSnapshot.exists ||
+        itemSnapshot.data().isDeleted === true ||
+        itemSnapshot.data().isActive === false
+      ) {
+        throw new Error("Active warehouse item not found.");
       }
 
       if (
@@ -92,14 +176,23 @@ router.post("/", async (req, res) => {
       const item = itemSnapshot.data();
       const supplier = supplierSnapshot.data();
 
-      const currentStock = Number(item.currentStock || 0);
-      const totalStockIn = Number(item.totalStockIn || 0);
+      const currentStock = safeNumber(
+        item.currentStock ?? 0,
+        "Current stock"
+      );
+
+      const totalStockIn = safeNumber(
+        item.totalStockIn ?? 0,
+        "Total stock in"
+      );
 
       if (
-        !Number.isFinite(currentStock) ||
-        !Number.isFinite(totalStockIn)
+        !Number.isSafeInteger(currentStock) ||
+        !Number.isSafeInteger(totalStockIn) ||
+        !Number.isSafeInteger(currentStock + receivedQuantity) ||
+        !Number.isSafeInteger(totalStockIn + receivedQuantity)
       ) {
-        throw new Error("The item's existing stock information is invalid.");
+        throw new Error("Stock quantities exceed the supported limits.");
       }
 
       // Build barcode prefix from item name and item code.
@@ -115,22 +208,38 @@ router.post("/", async (req, res) => {
         .toUpperCase();
 
       if (!namePrefix || !codePrefix) {
-        throw new Error("Item name and item code are required for barcode generation.");
+        throw new Error(
+          "Item name and item code are required for barcode generation."
+        );
       }
 
       const barcodePrefix = `WH-${namePrefix}-${codePrefix}`;
 
-      // Continue from the last number used for this item.
       const lastNumber = counterSnapshot.exists
-        ? Number(counterSnapshot.data().lastNumber || 0)
+        ? Number(counterSnapshot.data().lastNumber)
         : 0;
 
+      if (
+        !Number.isSafeInteger(lastNumber) ||
+        lastNumber < 0
+      ) {
+        throw new Error("Barcode counter information is invalid.");
+      }
+
       const firstNumber = lastNumber + 1;
-      const lastGeneratedNumber = lastNumber + receivedQuantity;
+      const lastGeneratedNumber =
+        lastNumber + receivedQuantity;
+
+      if (!Number.isSafeInteger(lastGeneratedNumber)) {
+        throw new Error("Barcode counter limit exceeded.");
+      }
 
       barcodeRecords = unitRefs.map((unitRef, index) => {
         const runningNumber = firstNumber + index;
-        const formattedNumber = String(runningNumber).padStart(4, "0");
+
+        const formattedNumber = String(
+          runningNumber
+        ).padStart(4, "0");
 
         return {
           unitId: unitRef.id,
@@ -140,19 +249,22 @@ router.post("/", async (req, res) => {
 
       const now = new Date();
 
+      const finalReceiptDate =
+        receiptDate || now.toISOString().slice(0, 10);
+
       // Save receipt header.
       transaction.create(receiptRef, {
         receiptNumber,
-        itemId,
+        itemId: itemRef.id,
         itemCode: item.itemCode,
         itemName: item.name,
-        supplierId,
+        supplierId: supplierRef.id,
         supplierName: supplier.supplierName,
         quantity: receivedQuantity,
-        receiptDate: receiptDate || now.toISOString().slice(0, 10),
-        receivedBy: receivedBy.trim(),
-        grnReference: grnReference?.trim() || "",
-        remarks: remarks?.trim() || "",
+        receiptDate: finalReceiptDate,
+        receivedBy: receivedByValue,
+        grnReference: grnReferenceValue,
+        remarks: remarksValue,
         createdAt: now,
         createdBy: req.user.uid,
       });
@@ -161,13 +273,13 @@ router.post("/", async (req, res) => {
       unitRefs.forEach((unitRef, index) => {
         transaction.create(unitRef, {
           barcode: barcodeRecords[index].barcode,
-          itemId,
+          itemId: itemRef.id,
           itemCode: item.itemCode,
           itemName: item.name,
-          unit: item.unit,
+          unit: item.unit || "",
           receiptId: receiptRef.id,
           receiptNumber,
-          supplierId,
+          supplierId: supplierRef.id,
           supplierName: supplier.supplierName,
           status: "available",
           receivedAt: now,
@@ -177,7 +289,7 @@ router.post("/", async (req, res) => {
 
       // Save the updated barcode counter.
       transaction.set(counterRef, {
-        itemId,
+        itemId: itemRef.id,
         itemCode: item.itemCode,
         itemName: item.name,
         lastNumber: lastGeneratedNumber,
@@ -194,13 +306,13 @@ router.post("/", async (req, res) => {
       // Record stock movement.
       transaction.create(transactionRef, {
         type: "IN",
-        itemId,
+        itemId: itemRef.id,
         itemCode: item.itemCode,
         itemName: item.name,
         quantity: receivedQuantity,
         receiptId: receiptRef.id,
         receiptNumber,
-        supplierId,
+        supplierId: supplierRef.id,
         supplierName: supplier.supplierName,
         date: now,
         createdBy: req.user.uid,
@@ -217,9 +329,29 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Warehouse receiving error:", error);
 
-    return res.status(400).json({
+    const clientErrors = [
+      "Active warehouse item not found.",
+      "Active warehouse supplier not found.",
+      "Received By is required.",
+      "Received By must be text.",
+      "GRN Reference must be text.",
+      "Remarks must be text.",
+      "Current stock contains invalid stock information.",
+      "Total stock in contains invalid stock information.",
+      "Barcode counter information is invalid.",
+      "Barcode counter limit exceeded.",
+      "Stock quantities exceed the supported limits.",
+    ];
+
+    const isClientError =
+      clientErrors.includes(error.message) ||
+      error.message.startsWith("Item name and item code");
+
+    return res.status(isClientError ? 400 : 500).json({
       success: false,
-      message: error.message || "Failed to record warehouse receipt.",
+      message: isClientError
+        ? error.message
+        : "Failed to record warehouse receipt.",
     });
   }
 });
@@ -239,6 +371,7 @@ router.get("/", async (req, res) => {
 
     return res.status(200).json({
       success: true,
+      count: receipts.length,
       receipts,
     });
   } catch (error) {

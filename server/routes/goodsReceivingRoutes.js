@@ -1,22 +1,56 @@
 
 import express from "express";
 import { db } from "../firebaseAdmin.js";
-import { verifyToken } from "../middleware/authMiddleware.js";
+import {
+  verifyToken,
+  requireStationeryAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
+const goodsReceiptsRef = db.collection("goodsReceipts");
+const purchaseOrdersRef = db.collection("purchaseOrders");
+const itemsRef = db.collection("items");
+const stockTransactionsRef = db.collection("stockTransactions");
+
+router.use(verifyToken, requireStationeryAdmin);
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const createError = (message, status = 400) => {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+};
+
+const clean = (value) =>
+  typeof value === "string" ? value.trim() : "";
+
+const toPositiveNumber = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0
+    ? number
+    : null;
+};
+
+// --------------------------------------------------
 // GET ALL GOODS RECEIVING RECORDS
-router.get("/", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.get("/", async (req, res) => {
   try {
-    const snapshot = await db
-      .collection("goodsReceipts")
+    const snapshot = await goodsReceiptsRef
       .orderBy("createdAt", "desc")
       .get();
 
-    const records = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    const records = snapshot.docs
+      .filter((doc) => doc.data().isDeleted !== true)
+      .map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
 
     return res.status(200).json({
       success: true,
@@ -32,16 +66,20 @@ router.get("/", verifyToken, async (req, res) => {
   }
 });
 
+// --------------------------------------------------
 // GET ONE GOODS RECEIVING RECORD
-router.get("/:id", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.get("/:id", async (req, res) => {
   try {
-    const receiptRef = db
-      .collection("goodsReceipts")
-      .doc(req.params.id);
+    const receiptDoc = await goodsReceiptsRef
+      .doc(req.params.id)
+      .get();
 
-    const receiptDoc = await receiptRef.get();
-
-    if (!receiptDoc.exists) {
+    if (
+      !receiptDoc.exists ||
+      receiptDoc.data().isDeleted === true
+    ) {
       return res.status(404).json({
         success: false,
         message: "Goods receiving record not found",
@@ -65,383 +103,442 @@ router.get("/:id", verifyToken, async (req, res) => {
   }
 });
 
+// --------------------------------------------------
 // CREATE GOODS RECEIVING RECORD
-router.post("/", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.post("/", async (req, res) => {
   try {
-    const { purchaseOrderId, receiptDate, items } = req.body;
+    const {
+      purchaseOrderId,
+      receiptDate,
+      items,
+    } = req.body;
 
     // BASIC VALIDATION
     if (
-      !purchaseOrderId ||
+      !clean(purchaseOrderId) ||
       !receiptDate ||
       !Array.isArray(items) ||
       items.length === 0
     ) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Purchase order, receipt date and received items are required",
-      });
+      throw createError(
+        "Purchase order, receipt date and received items are required"
+      );
     }
 
-    if (Number.isNaN(Date.parse(receiptDate))) {
-      return res.status(400).json({
-        success: false,
-        message: "Please provide a valid receipt date",
-      });
+    if (typeof receiptDate !== "string" ||
+        Number.isNaN(Date.parse(receiptDate))) {
+      throw createError("Please provide a valid receipt date");
     }
 
-    // VALIDATE RECEIVED QUANTITIES
+    // Keep the transaction below Firestore's write limit.
+    if (items.length > 200) {
+      throw createError(
+        "A maximum of 200 different items can be received in one receipt"
+      );
+    }
+
+    // VALIDATE RECEIVED ITEMS
     const receivedItemIds = new Set();
 
-    for (const receivedItem of items) {
-      const itemId = String(receivedItem.itemId || "").trim();
-      const quantityReceived = Number(
-        receivedItem.quantityReceived
+    const normalizedReceivedItems = items.map((item) => {
+      const itemId = clean(item?.itemId);
+      const quantityReceived = toPositiveNumber(
+        item?.quantityReceived
       );
 
-      if (
-        !itemId ||
-        !Number.isFinite(quantityReceived) ||
-        quantityReceived <= 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Each item must have a valid item ID and positive received quantity",
-        });
+      if (!itemId || quantityReceived === null) {
+        throw createError(
+          "Each received item must have a valid item ID and positive received quantity"
+        );
       }
 
       if (receivedItemIds.has(itemId)) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "An item cannot appear more than once in the same receipt",
-        });
+        throw createError(
+          "An item cannot appear more than once in the same receipt"
+        );
       }
 
       receivedItemIds.add(itemId);
-    }
 
-    const purchaseOrderRef = db
-      .collection("purchaseOrders")
-      .doc(purchaseOrderId);
+      return {
+        itemId,
+        quantityReceived,
+      };
+    });
 
-    const receiptRef = db
-      .collection("goodsReceipts")
-      .doc();
+    const purchaseOrderRef = purchaseOrdersRef.doc(
+      clean(purchaseOrderId)
+    );
 
-    const result = await db.runTransaction(async (transaction) => {
-      // READ PURCHASE ORDER
-      const purchaseOrderDoc = await transaction.get(
-        purchaseOrderRef
-      );
+    const receiptRef = goodsReceiptsRef.doc();
 
-      if (!purchaseOrderDoc.exists) {
-        throw new Error("Purchase order not found");
-      }
+    const result = await db.runTransaction(
+      async (transaction) => {
+        // ------------------------------------------
+        // READ PURCHASE ORDER
+        // ------------------------------------------
 
-      const purchaseOrder = purchaseOrderDoc.data();
+        const purchaseOrderDoc = await transaction.get(
+          purchaseOrderRef
+        );
 
-      // CHECK PURCHASE ORDER STATUS
-      if (
-        !["Pending", "Partially Received"].includes(
-          purchaseOrder.status
+        if (!purchaseOrderDoc.exists) {
+          throw createError("Purchase order not found", 404);
+        }
+
+        const purchaseOrder = purchaseOrderDoc.data();
+
+        if (
+          !["Pending", "Partially Received"].includes(
+            purchaseOrder.status
+          )
+        ) {
+          throw createError(
+            "Only Pending or Partially Received purchase orders can receive goods",
+            409
+          );
+        }
+
+        // SUPPORT BOTH orderItems AND items FIELDS
+        const purchaseOrderItems = Array.isArray(
+          purchaseOrder.orderItems
         )
-      ) {
-        throw new Error(
-          "Only Pending or Partially Received purchase orders can receive goods"
-        );
-      }
+          ? purchaseOrder.orderItems
+          : Array.isArray(purchaseOrder.items)
+            ? purchaseOrder.items
+            : [];
 
-      // SUPPORT BOTH orderItems AND items FIELDS
-      const purchaseOrderItems = Array.isArray(
-        purchaseOrder.orderItems
-      )
-        ? purchaseOrder.orderItems
-        : Array.isArray(purchaseOrder.items)
-          ? purchaseOrder.items
-          : [];
-
-      if (purchaseOrderItems.length === 0) {
-        throw new Error(
-          "Purchase order has no valid items. Please check the purchase order items."
-        );
-      }
-
-      // NORMALIZE PURCHASE ORDER ITEMS
-      const updatedOrderItems = purchaseOrderItems.map(
-        (orderItem) => ({
-          ...orderItem,
-          itemId: String(orderItem.itemId || "").trim(),
-          quantity: Number(orderItem.quantity),
-          quantityReceived: Number(
-            orderItem.quantityReceived || 0
-          ),
-        })
-      );
-
-      const updates = [];
-      const receiptItems = [];
-
-      // VALIDATE RECEIVED ITEMS AGAINST PURCHASE ORDER
-      for (const receivedItem of items) {
-        const receivedItemId = String(
-          receivedItem.itemId
-        ).trim();
-
-        const orderItemIndex = updatedOrderItems.findIndex(
-          (orderItem) =>
-            orderItem.itemId === receivedItemId
-        );
-
-        if (orderItemIndex === -1) {
-          throw new Error(
-            `Item ${receivedItemId} does not belong to this purchase order`
+        if (purchaseOrderItems.length === 0) {
+          throw createError(
+            "Purchase order has no valid items. Please check the purchase order."
           );
         }
 
-        const orderItem = updatedOrderItems[orderItemIndex];
+        // NORMALIZE AND VALIDATE PURCHASE ORDER ITEMS
+        const orderItemIds = new Set();
 
-        const orderedQuantity = Number(orderItem.quantity);
+        const updatedOrderItems = purchaseOrderItems.map(
+          (orderItem) => {
+            const itemId = clean(orderItem.itemId);
+            const quantity = Number(orderItem.quantity);
+            const quantityReceived = Number(
+              orderItem.quantityReceived ?? 0
+            );
 
-        const previouslyReceived = Number(
-          orderItem.quantityReceived || 0
+            if (!itemId) {
+              throw createError(
+                "Purchase order contains an item with a missing item ID"
+              );
+            }
+
+            if (orderItemIds.has(itemId)) {
+              throw createError(
+                `Purchase order contains duplicate item ID: ${itemId}`
+              );
+            }
+
+            orderItemIds.add(itemId);
+
+            if (
+              !Number.isFinite(quantity) ||
+              quantity <= 0 ||
+              !Number.isFinite(quantityReceived) ||
+              quantityReceived < 0 ||
+              quantityReceived > quantity
+            ) {
+              throw createError(
+                `Invalid quantity information for ${orderItem.itemName || itemId}`
+              );
+            }
+
+            return {
+              ...orderItem,
+              itemId,
+              quantity,
+              quantityReceived,
+            };
+          }
         );
 
-        const newQuantity = Number(
-          receivedItem.quantityReceived
-        );
+        const updates = [];
+        const receiptItems = [];
 
-        if (
-          !Number.isFinite(orderedQuantity) ||
-          orderedQuantity <= 0 ||
-          !Number.isFinite(previouslyReceived) ||
-          previouslyReceived < 0 ||
-          previouslyReceived > orderedQuantity
-        ) {
-          throw new Error(
-            `Invalid quantity information for ${
-              orderItem.itemName || orderItem.itemId
-            }`
+        // ------------------------------------------
+        // VALIDATE RECEIVED QUANTITIES
+        // ------------------------------------------
+
+        for (const receivedItem of normalizedReceivedItems) {
+          const orderItemIndex = updatedOrderItems.findIndex(
+            (orderItem) =>
+              orderItem.itemId === receivedItem.itemId
           );
+
+          if (orderItemIndex === -1) {
+            throw createError(
+              `Item ${receivedItem.itemId} does not belong to this purchase order`
+            );
+          }
+
+          const orderItem = updatedOrderItems[orderItemIndex];
+
+          const outstandingQuantity =
+            orderItem.quantity -
+            orderItem.quantityReceived;
+
+          if (
+            receivedItem.quantityReceived >
+            outstandingQuantity
+          ) {
+            throw createError(
+              `Cannot receive ${receivedItem.quantityReceived} of ${
+                orderItem.itemName || orderItem.itemId
+              }. Outstanding quantity is ${outstandingQuantity}`
+            );
+          }
+
+          const purchaseUnitPrice = Number(
+            orderItem.unitPrice ??
+            orderItem.purchasePrice ??
+            0
+          );
+
+          if (
+            !Number.isFinite(purchaseUnitPrice) ||
+            purchaseUnitPrice < 0
+          ) {
+            throw createError(
+              `Invalid purchase price for ${
+                orderItem.itemName || orderItem.itemId
+              }`
+            );
+          }
+
+          const newReceivedQuantity =
+            orderItem.quantityReceived +
+            receivedItem.quantityReceived;
+
+          updatedOrderItems[orderItemIndex] = {
+            ...orderItem,
+            quantityReceived: newReceivedQuantity,
+          };
+
+          const itemSnapshot = {
+            itemId: orderItem.itemId,
+            itemCode: orderItem.itemCode || "",
+            itemName: orderItem.itemName || "",
+            unit: orderItem.unit || "",
+            quantityReceived: receivedItem.quantityReceived,
+            purchaseUnitPrice,
+            totalPurchaseCost:
+              receivedItem.quantityReceived *
+              purchaseUnitPrice,
+          };
+
+          receiptItems.push(itemSnapshot);
+
+          updates.push({
+            ...itemSnapshot,
+            quantity: receivedItem.quantityReceived,
+          });
         }
 
-        const outstandingQuantity =
-          orderedQuantity - previouslyReceived;
+        // ------------------------------------------
+        // READ ALL INVENTORY DOCUMENTS
+        // ALL TRANSACTION READS MUST HAPPEN BEFORE WRITES
+        // ------------------------------------------
 
-        if (newQuantity > outstandingQuantity) {
-          throw new Error(
-            `Cannot receive ${newQuantity} of ${
-              orderItem.itemName || orderItem.itemId
-            }. Outstanding quantity is ${outstandingQuantity}`
-          );
-        }
-
-        // GET PURCHASE PRICE FROM PURCHASE ORDER
-        const purchaseUnitPrice = Number(
-          orderItem.unitPrice ??
-          orderItem.purchasePrice ??
-          0
+        const itemRefs = updates.map((item) =>
+          itemsRef.doc(item.itemId)
         );
 
-        if (
-          !Number.isFinite(purchaseUnitPrice) ||
-          purchaseUnitPrice < 0
-        ) {
-          throw new Error(
-            `Invalid purchase price for ${
-              orderItem.itemName || orderItem.itemId
-            }`
-          );
-        }
-
-        // UPDATE RECEIVED QUANTITY
-        updatedOrderItems[orderItemIndex].quantityReceived =
-          previouslyReceived + newQuantity;
-
-        updates.push({
-          itemId: orderItem.itemId,
-          quantity: newQuantity,
-          itemCode: orderItem.itemCode || "",
-          itemName: orderItem.itemName || "",
-          unit: orderItem.unit || "",
-          purchaseUnitPrice,
-          totalPurchaseCost: newQuantity * purchaseUnitPrice,
-        });
-
-        // SAVE PRICE SNAPSHOT IN RECEIPT ITEM
-        receiptItems.push({
-          itemId: orderItem.itemId,
-          itemCode: orderItem.itemCode || "",
-          itemName: orderItem.itemName || "",
-          unit: orderItem.unit || "",
-
-          quantityReceived: newQuantity,
-
-          purchaseUnitPrice,
-          totalPurchaseCost:
-            newQuantity * purchaseUnitPrice,
-        });
-      }
-
-      // READ ALL INVENTORY DOCUMENTS BEFORE WRITING
-      const itemRefs = updates.map((item) =>
-        db.collection("items").doc(item.itemId)
-      );
-
-      const itemDocs = await Promise.all(
-        itemRefs.map((itemRef) =>
-          transaction.get(itemRef)
-        )
-      );
-
-      // VALIDATE INVENTORY AND CALCULATE NEW BALANCES
-      for (let i = 0; i < itemDocs.length; i++) {
-        const itemDoc = itemDocs[i];
-        const update = updates[i];
-
-        if (
-          !itemDoc.exists ||
-          itemDoc.data().isDeleted === true
-        ) {
-          throw new Error(
-            `Inventory item ${
-              update.itemName || update.itemId
-            } was not found or is deleted`
-          );
-        }
-
-        const itemData = itemDoc.data();
-
-        const currentReceivedIn = Number(
-          itemData.receivedIn || 0
+        const itemDocs = await Promise.all(
+          itemRefs.map((itemRef) =>
+            transaction.get(itemRef)
+          )
         );
 
-        const openingStock = Number(
-          itemData.openingStock || 0
-        );
+        // ------------------------------------------
+        // VALIDATE INVENTORY AND CALCULATE BALANCES
+        // ------------------------------------------
 
-        const issuedOut = Number(
-          itemData.issuedOut || 0
-        );
+        for (let i = 0; i < itemDocs.length; i++) {
+          const itemDoc = itemDocs[i];
+          const update = updates[i];
 
-        if (
-          !Number.isFinite(currentReceivedIn) ||
-          !Number.isFinite(openingStock) ||
-          !Number.isFinite(issuedOut)
-        ) {
-          throw new Error(
-            `Invalid stock information for ${update.itemName}`
+          if (
+            !itemDoc.exists ||
+            itemDoc.data().isDeleted === true
+          ) {
+            throw createError(
+              `Inventory item ${
+                update.itemName || update.itemId
+              } was not found or is deleted`,
+              404
+            );
+          }
+
+          const itemData = itemDoc.data();
+
+          const currentReceivedIn = Number(
+            itemData.receivedIn ?? 0
           );
+
+          const openingStock = Number(
+            itemData.openingStock ?? 0
+          );
+
+          const issuedOut = Number(
+            itemData.issuedOut ?? 0
+          );
+
+          if (
+            !Number.isFinite(currentReceivedIn) ||
+            currentReceivedIn < 0 ||
+            !Number.isFinite(openingStock) ||
+            openingStock < 0 ||
+            !Number.isFinite(issuedOut) ||
+            issuedOut < 0
+          ) {
+            throw createError(
+              `Invalid stock information for ${
+                update.itemName || update.itemId
+              }`
+            );
+          }
+
+          const newReceivedIn =
+            currentReceivedIn + update.quantity;
+
+          const balanceAfter =
+            openingStock + newReceivedIn - issuedOut;
+
+          if (balanceAfter < 0) {
+            throw createError(
+              `Invalid calculated stock balance for ${
+                update.itemName || update.itemId
+              }`
+            );
+          }
+
+          updates[i].newReceivedIn = newReceivedIn;
+          updates[i].balanceAfter = balanceAfter;
         }
 
-        updates[i].newReceivedIn =
-          currentReceivedIn + update.quantity;
+        // ------------------------------------------
+        // DETERMINE PURCHASE ORDER STATUS
+        // ------------------------------------------
 
-        updates[i].balanceAfter =
-          openingStock +
-          updates[i].newReceivedIn -
-          issuedOut;
-      }
+        const allReceived = updatedOrderItems.every(
+          (item) =>
+            item.quantityReceived >= item.quantity
+        );
 
-      // DETERMINE PURCHASE ORDER STATUS
-      const allReceived = updatedOrderItems.every(
-        (item) =>
-          Number(item.quantityReceived || 0) >=
-          Number(item.quantity)
-      );
+        const someReceived = updatedOrderItems.some(
+          (item) => item.quantityReceived > 0
+        );
 
-      const someReceived = updatedOrderItems.some(
-        (item) =>
-          Number(item.quantityReceived || 0) > 0
-      );
+        const newStatus = allReceived
+          ? "Completed"
+          : someReceived
+            ? "Partially Received"
+            : "Pending";
 
-      const newStatus = allReceived
-        ? "Completed"
-        : someReceived
-          ? "Partially Received"
-          : "Pending";
+        const now = new Date().toISOString();
 
-      const now = new Date().toISOString();
+        // ------------------------------------------
+        // UPDATE INVENTORY AND CREATE STOCK TRANSACTIONS
+        // ------------------------------------------
 
-      // UPDATE INVENTORY AND CREATE STOCK IN TRANSACTIONS
-      for (let i = 0; i < updates.length; i++) {
-        const update = updates[i];
+        for (let i = 0; i < updates.length; i++) {
+          const update = updates[i];
 
-        // UPDATE INVENTORY
-        transaction.update(itemRefs[i], {
-          receivedIn: update.newReceivedIn,
+          // UPDATE INVENTORY
+          transaction.update(itemRefs[i], {
+            receivedIn: update.newReceivedIn,
+            updatedAt: now,
+          });
+
+          // CREATE STOCK IN TRANSACTION
+          const stockTransactionRef =
+            stockTransactionsRef.doc();
+
+          transaction.set(stockTransactionRef, {
+            itemId: update.itemId,
+            itemCode: update.itemCode,
+            itemName: update.itemName,
+            unit: update.unit,
+
+            transactionType: "IN",
+            transactionDate: receiptDate,
+            quantity: update.quantity,
+
+            purchaseUnitPrice: update.purchaseUnitPrice,
+            totalPurchaseCost: update.totalPurchaseCost,
+
+            referenceType: "Goods Receipt",
+            referenceId: receiptRef.id,
+            referenceNumber: receiptRef.id,
+
+            purchaseOrderId: purchaseOrderRef.id,
+            purchaseOrderNumber:
+              purchaseOrder.orderNumber || "",
+            supplierName:
+              purchaseOrder.supplierName || "",
+
+            balanceAfter: update.balanceAfter,
+
+            createdAt: now,
+            createdBy: req.user.uid,
+          });
+        }
+
+        // ------------------------------------------
+        // UPDATE PURCHASE ORDER
+        // ------------------------------------------
+
+        transaction.update(purchaseOrderRef, {
+          orderItems: updatedOrderItems,
+          items: updatedOrderItems,
+          status: newStatus,
           updatedAt: now,
         });
 
-        // CREATE STOCK TRANSACTION
-        const stockTransactionRef = db
-          .collection("stockTransactions")
-          .doc();
+        // ------------------------------------------
+        // CREATE GOODS RECEIVING RECORD
+        // ------------------------------------------
 
-        transaction.set(stockTransactionRef, {
-          itemId: update.itemId,
-          itemCode: update.itemCode,
-          itemName: update.itemName,
-          unit: update.unit,
+        transaction.set(receiptRef, {
+          receiptDate,
+          purchaseOrderId: purchaseOrderRef.id,
+          purchaseOrderNumber:
+            purchaseOrder.orderNumber || "",
 
-          transactionType: "IN",
-          transactionDate: receiptDate,
-          quantity: update.quantity,
+          supplierId: purchaseOrder.supplierId || null,
+          supplierName: purchaseOrder.supplierName || "",
 
-          purchaseUnitPrice: update.purchaseUnitPrice,
-          totalPurchaseCost: update.totalPurchaseCost,
+          items: receiptItems,
 
-          referenceType: "Goods Receipt",
-          referenceId: receiptRef.id,
-          referenceNumber: receiptRef.id,
-
-          purchaseOrderId,
-          purchaseOrderNumber: purchaseOrder.orderNumber,
-          supplierName: purchaseOrder.supplierName,
-
-          balanceAfter: update.balanceAfter,
+          totalPurchaseCost: receiptItems.reduce(
+            (total, item) =>
+              total + item.totalPurchaseCost,
+            0
+          ),
 
           createdAt: now,
           createdBy: req.user.uid,
+          isDeleted: false,
         });
+
+        return {
+          receiptId: receiptRef.id,
+          purchaseOrderNumber:
+            purchaseOrder.orderNumber || "",
+          status: newStatus,
+        };
       }
-
-      // UPDATE PURCHASE ORDER
-      transaction.update(purchaseOrderRef, {
-        orderItems: updatedOrderItems,
-        items: updatedOrderItems,
-        status: newStatus,
-        updatedAt: now,
-      });
-
-      // CREATE GOODS RECEIVING RECORD
-      transaction.set(receiptRef, {
-        receiptDate,
-        purchaseOrderId,
-        purchaseOrderNumber: purchaseOrder.orderNumber,
-        supplierId: purchaseOrder.supplierId || null,
-        supplierName: purchaseOrder.supplierName || "",
-
-        items: receiptItems,
-
-        totalPurchaseCost: receiptItems.reduce(
-          (total, item) =>
-            total + item.totalPurchaseCost,
-          0
-        ),
-
-        createdAt: now,
-        createdBy: req.user.uid,
-      });
-
-      return {
-        receiptId: receiptRef.id,
-        purchaseOrderNumber: purchaseOrder.orderNumber,
-        status: newStatus,
-      };
-    });
+    );
 
     return res.status(201).json({
       success: true,
@@ -451,10 +548,12 @@ router.post("/", verifyToken, async (req, res) => {
   } catch (error) {
     console.error("Create goods receiving error:", error);
 
-    return res.status(400).json({
+    return res.status(error.status || 500).json({
       success: false,
       message:
-        error.message || "Failed to record goods received",
+        error.status
+          ? error.message
+          : "Failed to record goods received",
     });
   }
 });

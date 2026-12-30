@@ -10,148 +10,309 @@ const router = express.Router();
 
 router.use(verifyToken, requireWarehouseAdmin);
 
-// Get all warehouse suppliers
+const allowedFields = [
+  "supplierName",
+  "contactPerson",
+  "phone",
+  "email",
+  "address",
+];
+
+const validateSupplier = (data, isUpdate = false) => {
+  const errors = [];
+
+  if (!isUpdate || data.supplierName !== undefined) {
+    if (
+      typeof data.supplierName !== "string" ||
+      !data.supplierName.trim()
+    ) {
+      errors.push("Supplier name is required.");
+    }
+  }
+
+  for (const field of [
+    "contactPerson",
+    "phone",
+    "address",
+  ]) {
+    if (
+      data[field] !== undefined &&
+      typeof data[field] !== "string"
+    ) {
+      errors.push(`${field} must be text.`);
+    }
+  }
+
+  if (data.email !== undefined) {
+    if (typeof data.email !== "string") {
+      errors.push("Email must be text.");
+    } else if (
+      data.email.trim() !== "" &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        data.email.trim()
+      )
+    ) {
+      errors.push("Please enter a valid email address.");
+    }
+  }
+
+  return errors;
+};
+
+const normalizeSupplierData = (data) => {
+  const normalized = {};
+
+  for (const field of allowedFields) {
+    if (data[field] !== undefined) {
+      normalized[field] = data[field].trim();
+    }
+  }
+
+  return normalized;
+};
+
+const isValidRequestBody = (body) => {
+  return (
+    body !== null &&
+    typeof body === "object" &&
+    !Array.isArray(body)
+  );
+};
+
+// Check whether another active supplier already uses this name.
+const supplierNameExists = async (supplierName, excludeId = null) => {
+  const snapshot = await db
+    .collection("warehouseSuppliers")
+    .get();
+
+  const normalizedName = supplierName.trim().toLowerCase();
+
+  return snapshot.docs.some((doc) => {
+    if (excludeId && doc.id === excludeId) {
+      return false;
+    }
+
+    const supplier = doc.data();
+
+    return (
+      supplier.isDeleted !== true &&
+      typeof supplier.supplierName === "string" &&
+      supplier.supplierName.trim().toLowerCase() ===
+        normalizedName
+    );
+  });
+};
+
+// ==========================================
+// GET: Get all warehouse suppliers
+// ==========================================
+
 router.get("/", async (req, res) => {
   try {
-    const snapshot = await db.collection("warehouseSuppliers")
+    const snapshot = await db
+      .collection("warehouseSuppliers")
       .orderBy("supplierName")
       .get();
 
     const suppliers = snapshot.docs
-      .map((doc) => ({ id: doc.id, ...doc.data() }))
-      .filter((supplier) => supplier.isDeleted !== true);
+      .filter((doc) => doc.data().isDeleted !== true)
+      .map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
 
-    res.json({ success: true, suppliers });
+    return res.status(200).json({
+      success: true,
+      count: suppliers.length,
+      suppliers,
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Error fetching warehouse suppliers:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve warehouse suppliers.",
+    });
   }
 });
 
-// Add a warehouse supplier
+// ==========================================
+// POST: Add a warehouse supplier
+// ==========================================
+
 router.post("/", async (req, res) => {
   try {
-    const {
-      supplierName,
-      contactPerson = "",
-      phone = "",
-      email = "",
-      address = "",
-    } = req.body;
-
-    if (!supplierName?.trim()) {
+    if (!isValidRequestBody(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "Supplier name is required.",
+        message: "Invalid supplier data.",
       });
     }
 
-    const snapshot = await db.collection("warehouseSuppliers").get();
+    const supplierData = {};
 
-    const duplicate = snapshot.docs.some((doc) => {
-      const supplier = doc.data();
-      return (
-        supplier.isDeleted !== true &&
-        supplier.supplierName?.toLowerCase() === supplierName.trim().toLowerCase()
-      );
-    });
+    for (const field of allowedFields) {
+      supplierData[field] = req.body[field] ?? "";
+    }
+
+    const errors = validateSupplier(supplierData);
+
+    if (errors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: errors.join(" "),
+      });
+    }
+
+    const normalizedData =
+      normalizeSupplierData(supplierData);
+
+    const duplicate = await supplierNameExists(
+      normalizedData.supplierName
+    );
 
     if (duplicate) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "A supplier with this name already exists.",
       });
     }
 
-    const supplierData = {
-      supplierName: supplierName.trim(),
-      contactPerson: contactPerson.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-      address: address.trim(),
+    const now = new Date();
+
+    const newSupplier = {
+      ...normalizedData,
       isActive: true,
       isDeleted: false,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: now,
+      updatedAt: now,
     };
 
-    const docRef = await db.collection("warehouseSuppliers").add(supplierData);
+    const docRef = await db
+      .collection("warehouseSuppliers")
+      .add(newSupplier);
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: "Warehouse supplier added successfully.",
-      supplier: { id: docRef.id, ...supplierData },
+      supplier: {
+        id: docRef.id,
+        ...newSupplier,
+      },
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Error adding warehouse supplier:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to add warehouse supplier.",
+    });
   }
 });
 
-// Update a warehouse supplier
+// ==========================================
+// PUT: Update warehouse supplier
+// ==========================================
+
 router.put("/:id", async (req, res) => {
   try {
     const { id } = req.params;
-    const {
-      supplierName,
-      contactPerson = "",
-      phone = "",
-      email = "",
-      address = "",
-    } = req.body;
 
-    if (!supplierName?.trim()) {
+    if (!isValidRequestBody(req.body)) {
       return res.status(400).json({
         success: false,
-        message: "Supplier name is required.",
+        message: "Invalid supplier data.",
       });
     }
 
-    const supplierRef = db.collection("warehouseSuppliers").doc(id);
+    const updates = {};
+
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid supplier details provided.",
+      });
+    }
+
+    const errors = validateSupplier(updates, true);
+
+    if (errors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: errors.join(" "),
+      });
+    }
+
+    const normalizedUpdates =
+      normalizeSupplierData(updates);
+
+    const supplierRef = db
+      .collection("warehouseSuppliers")
+      .doc(id);
+
     const supplierDoc = await supplierRef.get();
 
-    if (!supplierDoc.exists || supplierDoc.data().isDeleted === true) {
+    if (
+      !supplierDoc.exists ||
+      supplierDoc.data().isDeleted === true
+    ) {
       return res.status(404).json({
         success: false,
         message: "Supplier not found.",
       });
     }
 
-    const duplicateSnapshot = await db.collection("warehouseSuppliers").get();
-
-    const duplicate = duplicateSnapshot.docs.some((doc) => {
-      const supplier = doc.data();
-      return (
-        doc.id !== id &&
-        supplier.isDeleted !== true &&
-        supplier.supplierName?.toLowerCase() === supplierName.trim().toLowerCase()
+    if (normalizedUpdates.supplierName !== undefined) {
+      const duplicate = await supplierNameExists(
+        normalizedUpdates.supplierName,
+        id
       );
-    });
 
-    if (duplicate) {
-      return res.status(400).json({
-        success: false,
-        message: "Another supplier with this name already exists.",
-      });
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: "Another supplier with this name already exists.",
+        });
+      }
     }
 
-    await supplierRef.update({
-      supplierName: supplierName.trim(),
-      contactPerson: contactPerson.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-      address: address.trim(),
-      updatedAt: new Date(),
-    });
+    normalizedUpdates.updatedAt = new Date();
 
-    res.json({ success: true, message: "Supplier updated successfully." });
+    await supplierRef.update(normalizedUpdates);
+
+    const updatedDoc = await supplierRef.get();
+
+    return res.status(200).json({
+      success: true,
+      message: "Supplier updated successfully.",
+      supplier: {
+        id: updatedDoc.id,
+        ...updatedDoc.data(),
+      },
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Error updating warehouse supplier:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update warehouse supplier.",
+    });
   }
 });
 
-// Activate or deactivate a supplier
+// ==========================================
+// PATCH: Activate or deactivate supplier
+// ==========================================
+
 router.patch("/:id/status", async (req, res) => {
   try {
-    const { isActive } = req.body;
+    const { isActive } = req.body || {};
 
     if (typeof isActive !== "boolean") {
       return res.status(400).json({
@@ -160,10 +321,16 @@ router.patch("/:id/status", async (req, res) => {
       });
     }
 
-    const supplierRef = db.collection("warehouseSuppliers").doc(req.params.id);
+    const supplierRef = db
+      .collection("warehouseSuppliers")
+      .doc(req.params.id);
+
     const supplierDoc = await supplierRef.get();
 
-    if (!supplierDoc.exists || supplierDoc.data().isDeleted === true) {
+    if (
+      !supplierDoc.exists ||
+      supplierDoc.data().isDeleted === true
+    ) {
       return res.status(404).json({
         success: false,
         message: "Supplier not found.",
@@ -175,34 +342,64 @@ router.patch("/:id/status", async (req, res) => {
       updatedAt: new Date(),
     });
 
-    res.json({ success: true, message: "Supplier status updated." });
+    return res.status(200).json({
+      success: true,
+      message: isActive
+        ? "Supplier activated successfully."
+        : "Supplier deactivated successfully.",
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Error changing warehouse supplier status:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update supplier status.",
+    });
   }
 });
 
-// Soft-delete a supplier
+// ==========================================
+// DELETE: Soft-delete warehouse supplier
+// ==========================================
+
 router.delete("/:id", async (req, res) => {
   try {
-    const supplierRef = db.collection("warehouseSuppliers").doc(req.params.id);
+    const supplierRef = db
+      .collection("warehouseSuppliers")
+      .doc(req.params.id);
+
     const supplierDoc = await supplierRef.get();
 
-    if (!supplierDoc.exists || supplierDoc.data().isDeleted === true) {
+    if (
+      !supplierDoc.exists ||
+      supplierDoc.data().isDeleted === true
+    ) {
       return res.status(404).json({
         success: false,
         message: "Supplier not found.",
       });
     }
 
+    const now = new Date();
+
     await supplierRef.update({
       isDeleted: true,
       isActive: false,
-      updatedAt: new Date(),
+      deletedAt: now,
+      updatedAt: now,
     });
 
-    res.json({ success: true, message: "Supplier deleted successfully." });
+    return res.status(200).json({
+      success: true,
+      message: "Supplier deleted successfully.",
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Error deleting warehouse supplier:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete warehouse supplier.",
+    });
   }
 });
 

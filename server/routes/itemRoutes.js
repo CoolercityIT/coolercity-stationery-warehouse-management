@@ -1,12 +1,18 @@
 
 import express from "express";
 import { db } from "../firebaseAdmin.js";
-import { verifyToken } from "../middleware/authMiddleware.js";
+import {
+  verifyToken,
+  requireStationeryAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-const MAX_IMAGE_SIZE = 700 * 1024; // 700 KB
+const itemsRef = db.collection("items");
 
+const MAX_IMAGE_SIZE = 700 * 1024;
+
+// Only these fields can be updated through the Items module.
 const allowedUpdateFields = [
   "name",
   "unit",
@@ -14,6 +20,13 @@ const allowedUpdateFields = [
   "reorderLevel",
   "image",
 ];
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const clean = (value) =>
+  typeof value === "string" ? value.trim() : "";
 
 const validateImage = (image) => {
   if (image === undefined || image === null || image === "") {
@@ -25,17 +38,22 @@ const validateImage = (image) => {
   }
 
   const match = image.match(
-    /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/
+    /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/
   );
 
   if (!match) {
-    return ["Only JPEG, PNG and WEBP images are allowed"];
+    return [
+      "Only JPEG, PNG and WEBP images are allowed",
+    ];
   }
 
-  const imageSize = Buffer.byteLength(match[2], "base64");
+  const imageSize = Buffer.byteLength(
+    match[2],
+    "base64"
+  );
 
   if (imageSize > MAX_IMAGE_SIZE) {
-    return ["Image size must be less than 700 KB"];
+    return ["Image size must not exceed 700 KB"];
   }
 
   return [];
@@ -47,18 +65,22 @@ const validateItem = (data, isUpdate = false) => {
   if (!isUpdate || data.name !== undefined) {
     if (
       typeof data.name !== "string" ||
-      data.name.trim().length === 0
+      !data.name.trim()
     ) {
       errors.push("Item name is required");
+    } else if (data.name.trim().length > 150) {
+      errors.push("Item name cannot exceed 150 characters");
     }
   }
 
   if (!isUpdate || data.unit !== undefined) {
     if (
       typeof data.unit !== "string" ||
-      data.unit.trim().length === 0
+      !data.unit.trim()
     ) {
       errors.push("Unit is required");
+    } else if (data.unit.trim().length > 50) {
+      errors.push("Unit cannot exceed 50 characters");
     }
   }
 
@@ -72,7 +94,9 @@ const validateItem = (data, isUpdate = false) => {
       !Number.isFinite(price) ||
       price < 0
     ) {
-      errors.push("Unit price must be a non-negative number");
+      errors.push(
+        "Unit price must be a non-negative number"
+      );
     }
   }
 
@@ -82,7 +106,9 @@ const validateItem = (data, isUpdate = false) => {
       !Number.isFinite(data.openingStock) ||
       data.openingStock < 0
     ) {
-      errors.push("Opening stock must be a non-negative number");
+      errors.push(
+        "Opening stock must be a non-negative number"
+      );
     }
   }
 
@@ -114,12 +140,13 @@ const validateItem = (data, isUpdate = false) => {
 };
 
 const calculateStock = (item) => {
-  const currentStock =
-    Number(item.openingStock || 0) +
-    Number(item.receivedIn || 0) -
-    Number(item.issuedOut || 0);
+  const openingStock = Number(item.openingStock ?? 0);
+  const receivedIn = Number(item.receivedIn ?? 0);
+  const issuedOut = Number(item.issuedOut ?? 0);
+  const unitPrice = Number(item.unitPrice ?? 0);
 
-  const unitPrice = Number(item.unitPrice || 0);
+  const currentStock =
+    openingStock + receivedIn - issuedOut;
 
   return {
     currentStock,
@@ -128,11 +155,54 @@ const calculateStock = (item) => {
   };
 };
 
-// GET: Retrieve all inventory items
-router.get("/", verifyToken, async (req, res) => {
+const isValidStock = (item) => {
+  const openingStock = Number(item.openingStock ?? 0);
+  const receivedIn = Number(item.receivedIn ?? 0);
+  const issuedOut = Number(item.issuedOut ?? 0);
+
+  return (
+    Number.isFinite(openingStock) &&
+    openingStock >= 0 &&
+    Number.isFinite(receivedIn) &&
+    receivedIn >= 0 &&
+    Number.isFinite(issuedOut) &&
+    issuedOut >= 0
+  );
+};
+
+const isDuplicateItemName = async (
+  transaction,
+  name,
+  excludedId = null
+) => {
+  const snapshot = await transaction.get(itemsRef);
+
+  return snapshot.docs.some((doc) => {
+    if (doc.id === excludedId) return false;
+
+    const existing = doc.data();
+
+    return (
+      existing.isDeleted !== true &&
+      clean(existing.name).toLowerCase() ===
+        name.toLowerCase()
+    );
+  });
+};
+
+// --------------------------------------------------
+// ALL ROUTES REQUIRE STATIONERY ADMIN ACCESS
+// --------------------------------------------------
+
+router.use(verifyToken, requireStationeryAdmin);
+
+// --------------------------------------------------
+// GET: RETRIEVE ALL INVENTORY ITEMS
+// --------------------------------------------------
+
+router.get("/", async (req, res) => {
   try {
-    const snapshot = await db
-      .collection("items")
+    const snapshot = await itemsRef
       .orderBy("name")
       .get();
 
@@ -144,10 +214,12 @@ router.get("/", verifyToken, async (req, res) => {
         return {
           id: doc.id,
           ...item,
+
           reorderLevel:
             item.reorderLevel === undefined
               ? null
               : item.reorderLevel,
+
           ...calculateStock(item),
         };
       });
@@ -158,7 +230,7 @@ router.get("/", verifyToken, async (req, res) => {
       items,
     });
   } catch (error) {
-    console.error("Error fetching inventory:", error);
+    console.error("Get inventory items error:", error);
 
     return res.status(500).json({
       success: false,
@@ -167,8 +239,11 @@ router.get("/", verifyToken, async (req, res) => {
   }
 });
 
-// POST: Add a new inventory item
-router.post("/", verifyToken, async (req, res) => {
+// --------------------------------------------------
+// POST: CREATE NEW INVENTORY ITEM
+// --------------------------------------------------
+
+router.post("/", async (req, res) => {
   try {
     const {
       name,
@@ -178,6 +253,9 @@ router.post("/", verifyToken, async (req, res) => {
       image = null,
     } = req.body;
 
+    const trimmedName = clean(name);
+    const trimmedUnit = clean(unit);
+
     const parsedUnitPrice = Number(unitPrice);
 
     const parsedReorderLevel =
@@ -186,8 +264,8 @@ router.post("/", verifyToken, async (req, res) => {
         : Number(reorderLevel);
 
     const errors = validateItem({
-      name,
-      unit,
+      name: trimmedName,
+      unit: trimmedUnit,
       unitPrice: parsedUnitPrice,
       reorderLevel: parsedReorderLevel,
       image,
@@ -200,77 +278,78 @@ router.post("/", verifyToken, async (req, res) => {
       });
     }
 
-    const trimmedName = name.trim();
-    const trimmedUnit = unit.trim();
-
-    const existingItems = await db
-      .collection("items")
-      .get();
-
-    const duplicate = existingItems.docs.some((doc) => {
-      const existing = doc.data();
-
-      return (
-        existing.isDeleted !== true &&
-        (existing.name || "").toLowerCase() ===
-          trimmedName.toLowerCase()
-      );
-    });
-
-    if (duplicate) {
-      return res.status(409).json({
-        success: false,
-        message: "An item with this name already exists",
-      });
-    }
+    const itemRef = itemsRef.doc();
 
     const newItem = {
       name: trimmedName,
       unit: trimmedUnit,
       unitPrice: parsedUnitPrice,
 
-      // Stock fields are managed separately.
+      // Stock quantities are managed separately.
       openingStock: 0,
       receivedIn: 0,
       issuedOut: 0,
       balanceInWorkbook: 0,
 
-      // Reorder level can be set from the Items page.
       reorderLevel: parsedReorderLevel,
 
       image: image || null,
 
       isActive: true,
       isDeleted: false,
+
       createdAt: new Date(),
       updatedAt: new Date(),
+
+      createdBy: req.user.uid,
+      updatedBy: req.user.uid,
     };
 
-    const docRef = await db
-      .collection("items")
-      .add(newItem);
+    await db.runTransaction(async (transaction) => {
+      const duplicate = await isDuplicateItemName(
+        transaction,
+        trimmedName
+      );
+
+      if (duplicate) {
+        const error = new Error(
+          "An item with this name already exists"
+        );
+        error.status = 409;
+        throw error;
+      }
+
+      transaction.set(itemRef, newItem);
+    });
 
     return res.status(201).json({
       success: true,
       message: "Inventory item added successfully",
       item: {
-        id: docRef.id,
+        id: itemRef.id,
         ...newItem,
         ...calculateStock(newItem),
       },
     });
   } catch (error) {
-    console.error("Error adding inventory item:", error);
+    console.error("Add inventory item error:", error);
 
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: "Failed to add inventory item",
+      message:
+        error.status
+          ? error.message
+          : "Failed to add inventory item",
     });
   }
 });
 
-// PUT: Update item details without changing stock quantities
-router.put("/:id", verifyToken, async (req, res) => {
+// --------------------------------------------------
+// PUT: UPDATE ITEM DETAILS
+// STOCK QUANTITIES CANNOT BE CHANGED HERE
+// --------------------------------------------------
+
+router.put("/:id", async (req, res) => {
   try {
     const { id } = req.params;
     const updates = {};
@@ -281,7 +360,22 @@ router.put("/:id", verifyToken, async (req, res) => {
       }
     }
 
+    if (updates.name !== undefined) {
+      updates.name = clean(updates.name);
+    }
+
+    if (updates.unit !== undefined) {
+      updates.unit = clean(updates.unit);
+    }
+
     if (updates.unitPrice !== undefined) {
+      if (updates.unitPrice === "") {
+        return res.status(400).json({
+          success: false,
+          message: "Unit price is required",
+        });
+      }
+
       updates.unitPrice = Number(updates.unitPrice);
     }
 
@@ -309,80 +403,88 @@ router.put("/:id", verifyToken, async (req, res) => {
       });
     }
 
-    if (updates.name !== undefined) {
-      updates.name = updates.name.trim();
+    const itemRef = itemsRef.doc(id);
 
-      const existingItems = await db
-        .collection("items")
-        .get();
+    const updatedItem = await db.runTransaction(
+      async (transaction) => {
+        const itemDoc = await transaction.get(itemRef);
 
-      const duplicate = existingItems.docs.some((doc) => {
-        if (doc.id === id) return false;
+        if (
+          !itemDoc.exists ||
+          itemDoc.data().isDeleted === true
+        ) {
+          return null;
+        }
 
-        const existing = doc.data();
+        const existingItem = itemDoc.data();
 
-        return (
-          existing.isDeleted !== true &&
-          (existing.name || "").toLowerCase() ===
-            updates.name.toLowerCase()
-        );
-      });
+        if (updates.name !== undefined) {
+          const duplicate = await isDuplicateItemName(
+            transaction,
+            updates.name,
+            id
+          );
 
-      if (duplicate) {
-        return res.status(409).json({
-          success: false,
-          message: "Another item already uses this name",
-        });
+          if (duplicate) {
+            const error = new Error(
+              "Another item already uses this name"
+            );
+            error.status = 409;
+            throw error;
+          }
+        }
+
+        const updatedData = {
+          ...updates,
+          updatedAt: new Date(),
+          updatedBy: req.user.uid,
+        };
+
+        transaction.update(itemRef, updatedData);
+
+        return {
+          id,
+          ...existingItem,
+          ...updatedData,
+          ...calculateStock({
+            ...existingItem,
+            ...updatedData,
+          }),
+        };
       }
-    }
+    );
 
-    if (updates.unit !== undefined) {
-      updates.unit = updates.unit.trim();
-    }
-
-    updates.updatedAt = new Date();
-
-    const itemRef = db.collection("items").doc(id);
-    const itemDoc = await itemRef.get();
-
-    if (
-      !itemDoc.exists ||
-      itemDoc.data().isDeleted === true
-    ) {
+    if (!updatedItem) {
       return res.status(404).json({
         success: false,
         message: "Inventory item not found",
       });
     }
 
-    await itemRef.update(updates);
-
-    const updatedDoc = await itemRef.get();
-    const updatedItem = updatedDoc.data();
-
     return res.status(200).json({
       success: true,
       message: "Inventory item updated successfully",
-      item: {
-        id: updatedDoc.id,
-        ...updatedItem,
-        ...calculateStock(updatedItem),
-      },
+      item: updatedItem,
     });
   } catch (error) {
-    console.error("Error updating inventory item:", error);
+    console.error("Update inventory item error:", error);
 
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: "Failed to update inventory item",
+      message:
+        error.status
+          ? error.message
+          : "Failed to update inventory item",
     });
   }
 });
 
-// PATCH: Deactivate or reactivate an inventory item
-router.patch("/:id/status", verifyToken, async (req, res) => {
+// --------------------------------------------------
+// PATCH: ACTIVATE OR DEACTIVATE INVENTORY ITEM
+// --------------------------------------------------
+
+router.patch("/:id/status", async (req, res) => {
   try {
-    const { id } = req.params;
     const { isActive } = req.body;
 
     if (typeof isActive !== "boolean") {
@@ -392,7 +494,8 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
       });
     }
 
-    const itemRef = db.collection("items").doc(id);
+    const itemRef = itemsRef.doc(req.params.id);
+
     const itemDoc = await itemRef.get();
 
     if (
@@ -408,6 +511,7 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
     await itemRef.update({
       isActive,
       updatedAt: new Date(),
+      updatedBy: req.user.uid,
     });
 
     return res.status(200).json({
@@ -417,7 +521,7 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
         : "Inventory item deactivated successfully",
     });
   } catch (error) {
-    console.error("Error changing item status:", error);
+    console.error("Change item status error:", error);
 
     return res.status(500).json({
       success: false,
@@ -426,62 +530,79 @@ router.patch("/:id/status", verifyToken, async (req, res) => {
   }
 });
 
-// DELETE: Soft-delete an inventory item
-router.delete("/:id", verifyToken, async (req, res) => {
+// --------------------------------------------------
+// DELETE: SOFT DELETE INVENTORY ITEM
+// ONLY ALLOWED WHEN STOCK BALANCE IS ZERO
+// --------------------------------------------------
+
+router.delete("/:id", async (req, res) => {
   try {
-    const { id } = req.params;
-    const itemRef = db.collection("items").doc(id);
+    const itemRef = itemsRef.doc(req.params.id);
 
-    const result = await db.runTransaction(async (transaction) => {
-      const itemDoc = await transaction.get(itemRef);
+    const result = await db.runTransaction(
+      async (transaction) => {
+        const itemDoc = await transaction.get(itemRef);
 
-      if (!itemDoc.exists) {
+        if (!itemDoc.exists) {
+          return {
+            status: 404,
+            message: "Inventory item not found",
+          };
+        }
+
+        const item = itemDoc.data();
+
+        if (item.isDeleted === true) {
+          return {
+            status: 404,
+            message: "This item has already been deleted",
+          };
+        }
+
+        if (!isValidStock(item)) {
+          return {
+            status: 409,
+            message:
+              "Cannot delete this item because its stock information is invalid.",
+          };
+        }
+
+        const balance =
+          Number(item.openingStock ?? 0) +
+          Number(item.receivedIn ?? 0) -
+          Number(item.issuedOut ?? 0);
+
+        if (Math.abs(balance) > 0.000001) {
+          return {
+            status: 409,
+            message:
+              "Cannot delete this item because its stock balance is not zero.",
+          };
+        }
+
+        const now = new Date();
+
+        transaction.update(itemRef, {
+          isDeleted: true,
+          deletedAt: now,
+          deletedBy: req.user.uid,
+          updatedAt: now,
+          updatedBy: req.user.uid,
+        });
+
         return {
-          status: 404,
-          message: "Inventory item not found",
+          status: 200,
+          message: "Inventory item deleted successfully",
         };
       }
-
-      const item = itemDoc.data();
-
-      if (item.isDeleted === true) {
-        return {
-          status: 404,
-          message: "This item has already been deleted",
-        };
-      }
-
-      const balance =
-        Number(item.openingStock || 0) +
-        Number(item.receivedIn || 0) -
-        Number(item.issuedOut || 0);
-
-      if (balance !== 0) {
-        return {
-          status: 409,
-          message:
-            "Cannot delete this item because its stock balance is not zero.",
-        };
-      }
-
-      transaction.update(itemRef, {
-        isDeleted: true,
-        deletedAt: new Date(),
-        updatedAt: new Date(),
-      });
-
-      return {
-        status: 200,
-        message: "Inventory item deleted successfully",
-      };
-    });
+    );
 
     return res.status(result.status).json({
       success: result.status === 200,
       message: result.message,
     });
   } catch (error) {
-    console.error("Error deleting inventory item:", error);
+    console.error("Delete inventory item error:", error);
 
     return res.status(500).json({
       success: false,

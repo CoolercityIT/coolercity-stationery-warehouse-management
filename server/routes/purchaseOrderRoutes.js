@@ -1,20 +1,110 @@
 
 import express from "express";
 import { db } from "../firebaseAdmin.js";
-import { verifyToken } from "../middleware/authMiddleware.js";
+import {
+  verifyToken,
+  requireStationeryAdmin,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
+const purchaseOrdersRef = db.collection("purchaseOrders");
+const suppliersRef = db.collection("suppliers");
+const itemsRef = db.collection("items");
+
 const NO_REGISTERED_SUPPLIER = "No Registered Supplier";
 
+// All purchase order routes require Stationery Admin access.
+router.use(verifyToken, requireStationeryAdmin);
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const createError = (message, status = 400) => {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+};
+
+const clean = (value) =>
+  typeof value === "string" ? value.trim() : "";
+
+const validateOrderDates = (
+  orderDate,
+  expectedDeliveryDate
+) => {
+  const normalizedOrderDate = clean(orderDate);
+  const normalizedExpectedDate = clean(
+    expectedDeliveryDate
+  );
+
+  const isValidDate = (value) => {
+    if (!value) return true;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return false;
+    }
+
+    const date = new Date(`${value}T00:00:00.000Z`);
+
+    return (
+      !Number.isNaN(date.getTime()) &&
+      date.toISOString().slice(0, 10) === value
+    );
+  };
+
+  if (!isValidDate(normalizedOrderDate)) {
+    throw createError(
+      "Order date must be a valid date in YYYY-MM-DD format."
+    );
+  }
+
+  if (!isValidDate(normalizedExpectedDate)) {
+    throw createError(
+      "Expected delivery date must be a valid date in YYYY-MM-DD format."
+    );
+  }
+
+  if (
+    normalizedOrderDate &&
+    normalizedExpectedDate &&
+    normalizedExpectedDate < normalizedOrderDate
+  ) {
+    throw createError(
+      "Expected delivery date cannot be earlier than the order date."
+    );
+  }
+
+  return {
+    orderDate: normalizedOrderDate,
+    expectedDeliveryDate: normalizedExpectedDate,
+  };
+};
+
+// --------------------------------------------------
 // VALIDATE SUPPLIER AND ORDER ITEMS
+// Prices are always retrieved from Firestore.
+// --------------------------------------------------
+
 const getValidatedOrderDetails = async (
   supplierId,
   orderItems,
   transaction
 ) => {
-  if (!Array.isArray(orderItems) || orderItems.length === 0) {
-    throw new Error("Please add at least one order item.");
+  if (
+    !Array.isArray(orderItems) ||
+    orderItems.length === 0
+  ) {
+    throw createError(
+      "Please add at least one order item."
+    );
+  }
+
+  if (orderItems.length > 200) {
+    throw createError(
+      "A maximum of 200 different items can be added to one purchase order."
+    );
   }
 
   let supplierName = NO_REGISTERED_SUPPLIER;
@@ -24,39 +114,55 @@ const getValidatedOrderDetails = async (
   if (
     supplierId !== undefined &&
     supplierId !== null &&
-    String(supplierId).trim() !== ""
+    clean(String(supplierId)) !== ""
   ) {
-    validatedSupplierId = String(supplierId).trim();
+    validatedSupplierId = clean(String(supplierId));
 
-    const supplierRef = db
-      .collection("suppliers")
-      .doc(validatedSupplierId);
+    const supplierRef = suppliersRef.doc(
+      validatedSupplierId
+    );
 
-    const supplierSnapshot = await transaction.get(supplierRef);
+    const supplierSnapshot = await transaction.get(
+      supplierRef
+    );
 
     if (
       !supplierSnapshot.exists ||
       supplierSnapshot.data().isDeleted === true ||
       supplierSnapshot.data().isActive !== true
     ) {
-      throw new Error(
+      throw createError(
         "The selected supplier does not exist or is inactive."
       );
     }
 
-    supplierName = supplierSnapshot.data().supplierName;
+    supplierName = clean(
+      supplierSnapshot.data().supplierName
+    );
+
+    if (!supplierName) {
+      throw createError(
+        "The selected supplier does not have a valid name."
+      );
+    }
   }
 
   const seenItemIds = new Set();
   const validatedItems = [];
 
-  // VALIDATE ORDER ITEMS AND GET UNIT PRICE FROM FIRESTORE
+  // VALIDATE ORDER ITEMS
   for (const line of orderItems) {
-    const itemId = String(line.itemId || "").trim();
+    const itemId = clean(line?.itemId);
 
-    if (!itemId || seenItemIds.has(itemId)) {
-      throw new Error(
-        "Each order item must be valid and appear only once."
+    if (!itemId) {
+      throw createError(
+        "Each order item must have a valid item ID."
+      );
+    }
+
+    if (seenItemIds.has(itemId)) {
+      throw createError(
+        "Each item must appear only once in a purchase order."
       );
     }
 
@@ -64,15 +170,24 @@ const getValidatedOrderDetails = async (
 
     const quantity = Number(line.quantity);
 
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      throw new Error("Item quantity must be greater than zero.");
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isSafeInteger(quantity)
+    ) {
+      throw createError(
+        "Item quantity must be a positive whole number."
+      );
     }
 
-    const itemRef = db.collection("items").doc(itemId);
+    const itemRef = itemsRef.doc(itemId);
+
     const itemSnapshot = await transaction.get(itemRef);
 
     if (!itemSnapshot.exists) {
-      throw new Error("One of the selected items does not exist.");
+      throw createError(
+        "One of the selected items does not exist."
+      );
     }
 
     const itemData = itemSnapshot.data();
@@ -81,17 +196,20 @@ const getValidatedOrderDetails = async (
       itemData.isDeleted === true ||
       itemData.isActive !== true
     ) {
-      throw new Error(
-        "One of the selected items is inactive."
+      throw createError(
+        `Item ${itemData.name || itemId} is inactive or deleted.`
       );
     }
 
-    // GET UNIT PRICE DIRECTLY FROM ITEMS COLLECTION
+    // GET PRICE DIRECTLY FROM FIRESTORE
     const unitPrice = Number(itemData.unitPrice);
 
-    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-      throw new Error(
-        `Invalid unit price for item: ${itemData.name}`
+    if (
+      !Number.isFinite(unitPrice) ||
+      unitPrice < 0
+    ) {
+      throw createError(
+        `Invalid unit price for item: ${itemData.name || itemId}`
       );
     }
 
@@ -106,13 +224,16 @@ const getValidatedOrderDetails = async (
       quantity,
       unitPrice,
       lineTotal,
+      quantityReceived: 0,
     });
   }
 
-  // CALCULATE TOTAL AMOUNT
   const totalAmount = Number(
     validatedItems
-      .reduce((total, item) => total + item.lineTotal, 0)
+      .reduce(
+        (total, item) => total + item.lineTotal,
+        0
+      )
       .toFixed(2)
   );
 
@@ -124,75 +245,35 @@ const getValidatedOrderDetails = async (
   };
 };
 
-// VALIDATE OPTIONAL ORDER DATES
-const validateOrderDates = (
-  orderDate,
-  expectedDeliveryDate
-) => {
-  const normalizedOrderDate =
-    orderDate === undefined || orderDate === null
-      ? ""
-      : String(orderDate).trim();
-
-  const normalizedExpectedDate =
-    expectedDeliveryDate === undefined ||
-    expectedDeliveryDate === null
-      ? ""
-      : String(expectedDeliveryDate).trim();
-
-  if (
-    normalizedOrderDate &&
-    Number.isNaN(Date.parse(normalizedOrderDate))
-  ) {
-    throw new Error("Order date must be a valid date.");
-  }
-
-  if (
-    normalizedExpectedDate &&
-    Number.isNaN(Date.parse(normalizedExpectedDate))
-  ) {
-    throw new Error(
-      "Expected delivery date must be a valid date."
-    );
-  }
-
-  if (
-    normalizedOrderDate &&
-    normalizedExpectedDate &&
-    normalizedExpectedDate < normalizedOrderDate
-  ) {
-    throw new Error(
-      "Expected delivery date cannot be earlier than the order date."
-    );
-  }
-
-  return {
-    orderDate: normalizedOrderDate,
-    expectedDeliveryDate: normalizedExpectedDate,
-  };
-};
-
+// --------------------------------------------------
 // GET ALL PURCHASE ORDERS
-router.get("/", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.get("/", async (req, res) => {
   try {
-    const snapshot = await db
-      .collection("purchaseOrders")
+    const snapshot = await purchaseOrdersRef
       .orderBy("createdAt", "desc")
       .get();
 
-    const purchaseOrders = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-      supplierName:
-        doc.data().supplierName || NO_REGISTERED_SUPPLIER,
-      orderDate: doc.data().orderDate || "",
-      expectedDeliveryDate:
-        doc.data().expectedDeliveryDate || "",
-    }));
+    const purchaseOrders = snapshot.docs
+      .filter((doc) => doc.data().isDeleted !== true)
+      .map((doc) => {
+        const data = doc.data();
+
+        return {
+          id: doc.id,
+          ...data,
+          supplierName:
+            data.supplierName || NO_REGISTERED_SUPPLIER,
+          orderDate: data.orderDate || "",
+          expectedDeliveryDate:
+            data.expectedDeliveryDate || "",
+        };
+      });
 
     return res.status(200).json(purchaseOrders);
   } catch (error) {
-    console.error("Error fetching purchase orders:", error);
+    console.error("Get purchase orders error:", error);
 
     return res.status(500).json({
       message: "Failed to fetch purchase orders.",
@@ -200,15 +281,20 @@ router.get("/", verifyToken, async (req, res) => {
   }
 });
 
+// --------------------------------------------------
 // GET ONE PURCHASE ORDER
-router.get("/:id", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.get("/:id", async (req, res) => {
   try {
-    const doc = await db
-      .collection("purchaseOrders")
+    const doc = await purchaseOrdersRef
       .doc(req.params.id)
       .get();
 
-    if (!doc.exists) {
+    if (
+      !doc.exists ||
+      doc.data().isDeleted === true
+    ) {
       return res.status(404).json({
         message: "Purchase order not found.",
       });
@@ -226,7 +312,7 @@ router.get("/:id", verifyToken, async (req, res) => {
         data.expectedDeliveryDate || "",
     });
   } catch (error) {
-    console.error("Error fetching purchase order:", error);
+    console.error("Get purchase order error:", error);
 
     return res.status(500).json({
       message: "Failed to fetch purchase order.",
@@ -234,8 +320,12 @@ router.get("/:id", verifyToken, async (req, res) => {
   }
 });
 
+// --------------------------------------------------
 // CREATE PURCHASE ORDER
-router.post("/", verifyToken, async (req, res) => {
+// Initial status: Draft
+// --------------------------------------------------
+
+router.post("/", async (req, res) => {
   try {
     const {
       supplierId = null,
@@ -245,57 +335,86 @@ router.post("/", verifyToken, async (req, res) => {
       remarks = "",
     } = req.body;
 
+    if (
+      typeof remarks !== "string" ||
+      remarks.length > 2000
+    ) {
+      throw createError(
+        "Remarks must be text and cannot exceed 2000 characters."
+      );
+    }
+
     const dates = validateOrderDates(
       orderDate,
       expectedDeliveryDate
     );
 
-    const orderRef = db.collection("purchaseOrders").doc();
+    const orderRef = purchaseOrdersRef.doc();
 
-    const result = await db.runTransaction(async (transaction) => {
-      const details = await getValidatedOrderDetails(
-        supplierId,
-        orderItems,
-        transaction
-      );
+    const result = await db.runTransaction(
+      async (transaction) => {
+        const details = await getValidatedOrderDetails(
+          supplierId,
+          orderItems,
+          transaction
+        );
 
-      const orderNumber = `PO-${Date.now()}-${orderRef.id
-        .slice(0, 5)
-        .toUpperCase()}`;
+        const now = new Date();
 
-      const purchaseOrder = {
-        orderNumber,
-        ...details,
-        ...dates,
-        remarks: String(remarks).trim(),
-        status: "Draft",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
+        const orderNumber =
+          `PO-${Date.now()}-${orderRef.id
+            .slice(0, 5)
+            .toUpperCase()}`;
 
-      transaction.set(orderRef, purchaseOrder);
+        const purchaseOrder = {
+          orderNumber,
+          ...details,
+          ...dates,
 
-      return {
-        id: orderRef.id,
-        ...purchaseOrder,
-      };
-    });
+          remarks: clean(remarks),
+
+          status: "Draft",
+
+          createdAt: now,
+          updatedAt: now,
+
+          createdBy: req.user.uid,
+          updatedBy: req.user.uid,
+
+          isDeleted: false,
+        };
+
+        transaction.set(orderRef, purchaseOrder);
+
+        return {
+          id: orderRef.id,
+          ...purchaseOrder,
+        };
+      }
+    );
 
     return res.status(201).json({
       message: "Purchase order created successfully.",
       purchaseOrder: result,
     });
   } catch (error) {
-    console.error("Error creating purchase order:", error);
+    console.error("Create purchase order error:", error);
 
-    return res.status(400).json({
-      message: error.message,
+    return res.status(error.status || 500).json({
+      message:
+        error.status
+          ? error.message
+          : "Failed to create purchase order.",
     });
   }
 });
 
-// UPDATE A DRAFT PURCHASE ORDER
-router.put("/:id", verifyToken, async (req, res) => {
+// --------------------------------------------------
+// UPDATE DRAFT PURCHASE ORDER
+// Only Draft orders can be edited.
+// --------------------------------------------------
+
+router.put("/:id", async (req, res) => {
   try {
     const {
       supplierId = null,
@@ -305,115 +424,170 @@ router.put("/:id", verifyToken, async (req, res) => {
       remarks = "",
     } = req.body;
 
+    if (
+      typeof remarks !== "string" ||
+      remarks.length > 2000
+    ) {
+      throw createError(
+        "Remarks must be text and cannot exceed 2000 characters."
+      );
+    }
+
     const dates = validateOrderDates(
       orderDate,
       expectedDeliveryDate
     );
 
-    const orderRef = db
-      .collection("purchaseOrders")
-      .doc(req.params.id);
+    const orderRef = purchaseOrdersRef.doc(
+      req.params.id
+    );
 
-    const result = await db.runTransaction(async (transaction) => {
-      const orderSnapshot = await transaction.get(orderRef);
-
-      if (!orderSnapshot.exists) {
-        throw new Error("Purchase order not found.");
-      }
-
-      if (orderSnapshot.data().status !== "Draft") {
-        throw new Error(
-          "Only Draft purchase orders can be edited."
+    const result = await db.runTransaction(
+      async (transaction) => {
+        const orderSnapshot = await transaction.get(
+          orderRef
         );
+
+        if (
+          !orderSnapshot.exists ||
+          orderSnapshot.data().isDeleted === true
+        ) {
+          throw createError(
+            "Purchase order not found.",
+            404
+          );
+        }
+
+        const existingOrder = orderSnapshot.data();
+
+        if (existingOrder.status !== "Draft") {
+          throw createError(
+            "Only Draft purchase orders can be edited.",
+            409
+          );
+        }
+
+        const details = await getValidatedOrderDetails(
+          supplierId,
+          orderItems,
+          transaction
+        );
+
+        const updatedData = {
+          ...details,
+          ...dates,
+
+          remarks: clean(remarks),
+
+          updatedAt: new Date(),
+          updatedBy: req.user.uid,
+        };
+
+        transaction.update(orderRef, updatedData);
+
+        return {
+          id: orderRef.id,
+          ...existingOrder,
+          ...updatedData,
+        };
       }
-
-      const details = await getValidatedOrderDetails(
-        supplierId,
-        orderItems,
-        transaction
-      );
-
-      const updatedData = {
-        ...details,
-        ...dates,
-        remarks: String(remarks).trim(),
-        updatedAt: new Date(),
-      };
-
-      transaction.update(orderRef, updatedData);
-
-      return {
-        id: orderRef.id,
-        ...orderSnapshot.data(),
-        ...updatedData,
-      };
-    });
+    );
 
     return res.status(200).json({
       message: "Purchase order updated successfully.",
       purchaseOrder: result,
     });
   } catch (error) {
-    console.error("Error updating purchase order:", error);
+    console.error("Update purchase order error:", error);
 
-    return res.status(400).json({
-      message: error.message,
+    return res.status(error.status || 500).json({
+      message:
+        error.status
+          ? error.message
+          : "Failed to update purchase order.",
     });
   }
 });
 
+// --------------------------------------------------
 // UPDATE PURCHASE ORDER STATUS
-router.patch("/:id/status", verifyToken, async (req, res) => {
+// --------------------------------------------------
+
+router.patch("/:id/status", async (req, res) => {
   try {
     const { status } = req.body;
 
     const allowedTransitions = {
       Draft: ["Pending", "Cancelled"],
       Pending: ["Cancelled"],
+      "Partially Received": [],
+      Completed: [],
       Cancelled: [],
     };
 
-    const orderRef = db
-      .collection("purchaseOrders")
-      .doc(req.params.id);
+    const orderRef = purchaseOrdersRef.doc(
+      req.params.id
+    );
 
-    const updatedOrder = await db.runTransaction(async (transaction) => {
-      const snapshot = await transaction.get(orderRef);
-
-      if (!snapshot.exists) {
-        throw new Error("Purchase order not found.");
-      }
-
-      const currentStatus = snapshot.data().status;
-      const allowed = allowedTransitions[currentStatus] || [];
-
-      if (!allowed.includes(status)) {
-        throw new Error(
-          `Cannot change purchase order status from ${currentStatus} to ${status}.`
+    const updatedOrder = await db.runTransaction(
+      async (transaction) => {
+        const snapshot = await transaction.get(
+          orderRef
         );
+
+        if (
+          !snapshot.exists ||
+          snapshot.data().isDeleted === true
+        ) {
+          throw createError(
+            "Purchase order not found.",
+            404
+          );
+        }
+
+        const existingOrder = snapshot.data();
+        const currentStatus = existingOrder.status;
+
+        const allowed =
+          allowedTransitions[currentStatus] || [];
+
+        if (!allowed.includes(status)) {
+          throw createError(
+            `Cannot change purchase order status from ${currentStatus} to ${status}.`,
+            409
+          );
+        }
+
+        const now = new Date();
+
+        transaction.update(orderRef, {
+          status,
+          updatedAt: now,
+          updatedBy: req.user.uid,
+        });
+
+        return {
+          id: snapshot.id,
+          ...existingOrder,
+          status,
+          updatedAt: now,
+          updatedBy: req.user.uid,
+        };
       }
-
-      transaction.update(orderRef, {
-        status,
-        updatedAt: new Date(),
-      });
-
-      return {
-        id: snapshot.id,
-        ...snapshot.data(),
-        status,
-      };
-    });
+    );
 
     return res.status(200).json({
       message: "Purchase order status updated successfully.",
       purchaseOrder: updatedOrder,
     });
   } catch (error) {
-    console.error("Error updating purchase order status:", error);
+    console.error("Update purchase order status error:", error);
 
-    return res.status(400).json({
-      message: error.message,
+    return res.status(error.status || 500).json({
+      message:
+        error.status
+          ? error.message
+          : "Failed to update purchase order status.",
     });
   }
 });
