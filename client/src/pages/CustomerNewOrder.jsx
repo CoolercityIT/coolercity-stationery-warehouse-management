@@ -19,7 +19,6 @@ const CustomerNewOrder = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
-
   const { userRole, userData } = useAuth();
 
   const isAdmin = ADMIN_ROLES.includes(userRole);
@@ -56,11 +55,16 @@ const CustomerNewOrder = () => {
           ? data.items
           : [];
 
-      const activeItems = itemList.filter(
-        (item) =>
-          item.isActive === true &&
-          item.isDeleted !== true
-      );
+      // Backend already filters inactive and deleted items
+      // for customers. Do not filter using isActive here,
+      // because that field is intentionally not returned.
+      const activeItems = itemList.filter((item) => {
+        if (!item.id || item.isDeleted === true) return false;
+
+        const stock = Number(item.currentStock ?? 0);
+
+        return Number.isFinite(stock) && stock > 0;
+      });
 
       setItems(activeItems);
 
@@ -71,6 +75,11 @@ const CustomerNewOrder = () => {
         activeItems.some((item) => item.id === requestedItemId)
       ) {
         setSelectedItem(requestedItemId);
+      } else if (
+        selectedItem &&
+        !activeItems.some((item) => item.id === selectedItem)
+      ) {
+        setSelectedItem("");
       }
     } catch (err) {
       console.error("Loading customer materials failed:", err);
@@ -85,7 +94,6 @@ const CustomerNewOrder = () => {
   };
 
   // Admin needs to select a customer.
-  // Normal customers do not need this dropdown.
   const fetchCustomers = async () => {
     if (!isAdmin) return;
 
@@ -131,19 +139,22 @@ const CustomerNewOrder = () => {
   );
 
   const selectedCustomerData = useMemo(
-    () => customers.find(
-      (customer) => customer.id === selectedCustomer
-    ),
+    () =>
+      customers.find(
+        (customer) => customer.id === selectedCustomer
+      ),
     [customers, selectedCustomer]
   );
 
-  // Available stock calculation
+  // Available stock calculation.
   const currentStock = Number(
-    selectedMaterial?.currentStock || 0
+    selectedMaterial?.currentStock ?? 0
   );
 
+  // The customer-facing API does not return reservedStock.
+  // Stock is reserved only after warehouse approval.
   const reservedStock = Number(
-    selectedMaterial?.reservedStock || 0
+    selectedMaterial?.reservedStock ?? 0
   );
 
   const availableQuantity = Math.max(
@@ -152,7 +163,7 @@ const CustomerNewOrder = () => {
   );
 
   const sellingPrice = Number(
-    selectedMaterial?.sellingPrice || 0
+    selectedMaterial?.sellingPrice ?? 0
   );
 
   const totalAmount = sellingPrice * Number(quantity || 0);
@@ -251,7 +262,6 @@ const CustomerNewOrder = () => {
     <div className="w-full min-h-full px-4 py-6 md:px-8 md:py-8">
       <div className="w-full max-w-3xl mx-auto space-y-5">
 
-        {/* Error Message */}
         {error && (
           <div className="flex gap-3 rounded-lg bg-red-50 p-4 text-red-700">
             <AlertCircle size={20} className="shrink-0" />
@@ -259,7 +269,6 @@ const CustomerNewOrder = () => {
           </div>
         )}
 
-        {/* Success Message */}
         {success && (
           <div className="flex gap-3 rounded-lg bg-green-50 p-4 text-green-700">
             <CheckCircle size={20} className="shrink-0" />
@@ -267,7 +276,6 @@ const CustomerNewOrder = () => {
           </div>
         )}
 
-        {/* Order Form Card */}
         <div className="w-full bg-white border border-gray-200 rounded-xl shadow-sm p-5 md:p-8">
 
           <div className="flex items-center gap-3 mb-6">
@@ -313,7 +321,6 @@ const CustomerNewOrder = () => {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-5">
 
-              {/* Customer Selection */}
               {isAdmin && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -375,7 +382,6 @@ const CustomerNewOrder = () => {
                 </div>
               )}
 
-              {/* Customer Login Information */}
               {!isAdmin && (
                 <div className="rounded-lg bg-blue-50 border border-blue-100 p-4">
                   <p className="text-sm text-blue-700">
@@ -395,7 +401,6 @@ const CustomerNewOrder = () => {
                 </div>
               )}
 
-              {/* Material Selection */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   {t("customerNewOrder.selectMaterial")}
@@ -420,7 +425,6 @@ const CustomerNewOrder = () => {
                 </select>
               </div>
 
-              {/* Material Information */}
               {selectedMaterial && (
                 <div className="rounded-lg bg-gray-50 border border-gray-200 p-4 space-y-3">
 
@@ -471,7 +475,6 @@ const CustomerNewOrder = () => {
                 </div>
               )}
 
-              {/* Quantity */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   {t("customerNewOrder.orderQuantity")}
@@ -489,7 +492,6 @@ const CustomerNewOrder = () => {
                 />
               </div>
 
-              {/* Total */}
               {selectedMaterial && (
                 <div className="rounded-lg bg-blue-50 p-4">
                   <div className="flex justify-between items-center">
@@ -504,7 +506,6 @@ const CustomerNewOrder = () => {
                 </div>
               )}
 
-              {/* Payment Notice */}
               <div className="rounded-lg bg-amber-50 border border-amber-200 p-4">
                 <p className="text-sm font-medium text-amber-800">
                   {t("customerNewOrder.paymentNotice")}
@@ -515,7 +516,6 @@ const CustomerNewOrder = () => {
                 </p>
               </div>
 
-              {/* Buttons */}
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
                   type="button"

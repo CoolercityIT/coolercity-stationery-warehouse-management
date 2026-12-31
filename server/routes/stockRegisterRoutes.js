@@ -11,8 +11,6 @@ const router = express.Router();
 const itemsRef = db.collection("items");
 const transactionsRef = db.collection("stockTransactions");
 
-// Only Stationery Admin and Super Admin can access
-// the stationery stock register.
 router.use(verifyToken, requireStationeryAdmin);
 
 // --------------------------------------------------
@@ -20,16 +18,11 @@ router.use(verifyToken, requireStationeryAdmin);
 // --------------------------------------------------
 
 const toNumber = (value, fallback = 0) => {
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
+  if (value === null || value === undefined || value === "") {
     return fallback;
   }
 
   const number = Number(value);
-
   return Number.isFinite(number) ? number : fallback;
 };
 
@@ -38,11 +31,7 @@ const getStockValues = (item) => {
   const receivedIn = toNumber(item.receivedIn);
   const issuedOut = toNumber(item.issuedOut);
 
-  if (
-    openingStock < 0 ||
-    receivedIn < 0 ||
-    issuedOut < 0
-  ) {
+  if (openingStock < 0 || receivedIn < 0 || issuedOut < 0) {
     throw new Error("Invalid negative stock value.");
   }
 
@@ -54,36 +43,32 @@ const getStockValues = (item) => {
   };
 };
 
-// Normalize transaction price fields.
-const normalizeTransaction = (doc) => {
+// Get transaction unit price from items collection
+const normalizeTransaction = (doc, itemPriceMap) => {
   const data = doc.data();
 
   const quantity = toNumber(data.quantity);
 
+  // Always get unitPrice from items collection
   const unitPrice = toNumber(
-    data.unitPrice ??
-    data.itemUnitPrice ??
-    data.pricePerUnit
+    itemPriceMap.get(data.itemId)?.unitPrice
   );
 
-  const totalCost =
-    data.totalCost !== undefined &&
-    data.totalCost !== null
-      ? toNumber(data.totalCost)
-      : Number((quantity * unitPrice).toFixed(2));
+  const totalPrice = Number(
+    (quantity * unitPrice).toFixed(2)
+  );
 
   return {
     id: doc.id,
     ...data,
     quantity,
     unitPrice,
-    totalCost,
+    totalPrice,
   };
 };
 
 const formatItem = (doc) => {
   const item = doc.data();
-
   const stock = getStockValues(item);
 
   return {
@@ -95,8 +80,7 @@ const formatItem = (doc) => {
     receivedIn: stock.receivedIn,
     issuedOut: stock.issuedOut,
     balance: stock.balance,
-    reorderLevel:
-      item.reorderLevel ?? null,
+    reorderLevel: item.reorderLevel ?? null,
     isActive: item.isActive === true,
   };
 };
@@ -107,27 +91,35 @@ const formatItem = (doc) => {
 
 router.get("/", async (req, res) => {
   try {
-    // GET STOCK TRANSACTIONS
-    const transactionSnapshot = await transactionsRef
-      .orderBy("transactionDate", "desc")
-      .get();
+    const [transactionSnapshot, itemSnapshot] = await Promise.all([
+      transactionsRef
+        .orderBy("transactionDate", "desc")
+        .get(),
+      itemsRef.get(),
+    ]);
 
-    const transactions =
-      transactionSnapshot.docs.map(
-        normalizeTransaction
-      );
+    // Create item lookup map using Firestore document IDs
+    const itemPriceMap = new Map();
 
-    // GET INVENTORY ITEMS
-    const itemSnapshot = await itemsRef.get();
+    itemSnapshot.docs.forEach((doc) => {
+      const item = doc.data();
+
+      if (item.isDeleted !== true) {
+        itemPriceMap.set(doc.id, {
+          unitPrice: toNumber(item.unitPrice),
+        });
+      }
+    });
+
+    // Add item unitPrice and calculated totalPrice to transactions
+    const transactions = transactionSnapshot.docs.map((doc) =>
+      normalizeTransaction(doc, itemPriceMap)
+    );
 
     const items = itemSnapshot.docs
-      .filter(
-        (doc) => doc.data().isDeleted !== true
-      )
+      .filter((doc) => doc.data().isDeleted !== true)
       .map(formatItem)
-      .sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     return res.status(200).json({
       success: true,
@@ -159,23 +151,30 @@ router.get("/item/:itemId", async (req, res) => {
     const itemRef = itemsRef.doc(itemId);
     const itemDoc = await itemRef.get();
 
-    if (
-      !itemDoc.exists ||
-      itemDoc.data().isDeleted === true
-    ) {
+    if (!itemDoc.exists || itemDoc.data().isDeleted === true) {
       return res.status(404).json({
         success: false,
         message: "Inventory item not found.",
       });
     }
 
-    // GET TRANSACTIONS FOR SELECTED ITEM
     const snapshot = await transactionsRef
       .where("itemId", "==", itemId)
       .get();
 
+    const item = formatItem(itemDoc);
+
+    const itemPriceMap = new Map([
+      [
+        itemId,
+        {
+          unitPrice: item.unitPrice,
+        },
+      ],
+    ]);
+
     const transactions = snapshot.docs
-      .map(normalizeTransaction)
+      .map((doc) => normalizeTransaction(doc, itemPriceMap))
       .sort((a, b) => {
         const getDateValue = (value) => {
           if (value?.toDate) {
@@ -183,7 +182,6 @@ router.get("/item/:itemId", async (req, res) => {
           }
 
           const time = new Date(value).getTime();
-
           return Number.isNaN(time) ? 0 : time;
         };
 
@@ -192,8 +190,6 @@ router.get("/item/:itemId", async (req, res) => {
           getDateValue(a.transactionDate)
         );
       });
-
-    const item = formatItem(itemDoc);
 
     return res.status(200).json({
       success: true,
@@ -210,15 +206,11 @@ router.get("/item/:itemId", async (req, res) => {
       transactions,
     });
   } catch (error) {
-    console.error(
-      "Get item stock transactions error:",
-      error
-    );
+    console.error("Get item stock transactions error:", error);
 
     return res.status(500).json({
       success: false,
-      message:
-        "Failed to retrieve item stock transactions.",
+      message: "Failed to retrieve item stock transactions.",
     });
   }
 });

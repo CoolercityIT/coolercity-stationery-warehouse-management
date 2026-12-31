@@ -45,7 +45,7 @@ function Reports() {
   const formatDate = (value) => {
     if (!value) return "-";
 
-    const date = new Date(value);
+    const date = value?.toDate ? value.toDate() : new Date(value);
 
     return Number.isNaN(date.getTime())
       ? "-"
@@ -55,7 +55,7 @@ function Reports() {
   const getDateValue = (value) => {
     if (!value) return "";
 
-    const date = new Date(value);
+    const date = value?.toDate ? value.toDate() : new Date(value);
 
     if (Number.isNaN(date.getTime())) return "";
 
@@ -106,8 +106,7 @@ function Reports() {
       console.error("Reports loading error:", err);
 
       setError(
-        err.response?.data?.message ||
-          t("reports.loadError")
+        err.response?.data?.message || t("reports.loadError")
       );
     } finally {
       setLoading(false);
@@ -224,7 +223,9 @@ function Reports() {
   );
 
   const getReportLabel = () => {
-    return activeReport ? t(activeReport.labelKey) : t("reports.report");
+    return activeReport
+      ? t(activeReport.labelKey)
+      : t("reports.report");
   };
 
   const getColumns = () => {
@@ -247,6 +248,7 @@ function Reports() {
           t("reports.type"),
           t("reports.quantity"),
           t("reports.unit"),
+          "Total Price",
           t("reports.reference"),
           t("reports.issuedToSupplier"),
         ];
@@ -295,6 +297,7 @@ function Reports() {
           row.transactionType || "",
           row.quantity || 0,
           row.unit || "",
+          Number(row.totalPrice || 0).toFixed(2),
           row.referenceNumber || row.referenceType || "",
           row.issuedTo || row.supplierName || "",
         ];

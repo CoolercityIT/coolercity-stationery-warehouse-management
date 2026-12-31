@@ -10,6 +10,7 @@ import {
 const router = express.Router();
 
 const allowedRoles = [
+  "admin",
   "superAdmin",
   "stationeryAdmin",
   "warehouseAdmin",

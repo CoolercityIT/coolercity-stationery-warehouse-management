@@ -99,7 +99,10 @@ export const requireAdmin = (req, res, next) => {
 // ======================================================
 
 export const requireSuperAdmin = (req, res, next) => {
-  if (!req.user || req.user.role !== "superAdmin") {
+  if (
+    !req.user ||
+    !["admin", "superAdmin"].includes(req.user.role)
+  ) {
     return res.status(403).json({
       success: false,
       message: "Super Admin permission required",

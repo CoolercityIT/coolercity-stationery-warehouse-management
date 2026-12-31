@@ -24,18 +24,21 @@ export default function CustomerMaterials() {
   const [search, setSearch] = useState("");
 
   // Use shared currentStock only.
-  // Customer orders are deducted from currentStock immediately.
   // Do not subtract reservedStock here.
   const getStock = (item) => {
-    return Math.max(0, Number(item.currentStock ?? 0));
+    const stock = Number(item.currentStock ?? 0);
+
+    return Number.isFinite(stock) ? Math.max(0, stock) : 0;
   };
 
-  // Get selling price
+  // Get selling price.
   const getSellingPrice = (item) => {
-    return Number(item.sellingPrice ?? 0);
+    const price = Number(item.sellingPrice ?? 0);
+
+    return Number.isFinite(price) ? Math.max(0, price) : 0;
   };
 
-  // Fetch customer-orderable materials
+  // Fetch customer-orderable materials.
   const fetchItems = useCallback(async (showRefresh = false) => {
     try {
       setError("");
@@ -52,11 +55,14 @@ export default function CustomerMaterials() {
         ? response.data.items
         : [];
 
+      // Backend already filters inactive and deleted items
+      // before returning customer-facing warehouse records.
+      // Therefore, do not check item.isActive here.
       const availableItems = allItems.filter((item) => {
         const availableStock = getStock(item);
 
         return (
-          item.isActive === true &&
+          Boolean(item.id) &&
           item.isDeleted !== true &&
           availableStock > 0
         );
@@ -80,7 +86,7 @@ export default function CustomerMaterials() {
     fetchItems();
   }, [fetchItems]);
 
-  // Search materials by name or item code
+  // Search materials by name or item code.
   const filteredItems = useMemo(() => {
     const searchText = search.trim().toLowerCase();
 
@@ -97,7 +103,7 @@ export default function CustomerMaterials() {
     });
   }, [items, search]);
 
-  // Navigate to customer order creation page
+  // Navigate to customer order creation page.
   const handleOrder = (item) => {
     if (getStock(item) <= 0) {
       setError(t("customerMaterials.outOfStockError"));
@@ -263,7 +269,7 @@ export default function CustomerMaterials() {
                       </p>
                     )}
 
-                    {/* Shared Available Stock */}
+                    {/* Available Stock */}
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                       <span className="text-sm text-slate-500">
                         {t("customerMaterials.availableQuantity")}

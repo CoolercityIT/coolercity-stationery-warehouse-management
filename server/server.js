@@ -30,11 +30,15 @@ import warehouseReceivingRoutes from "./routes/warehouseReceivingRoutes.js";
 import warehouseOutletRoutes from "./routes/warehouseOutletRoutes.js";
 import warehouseReportRoutes from "./routes/warehouseReportRoutes.js";
 
-// User and customer routes
+// User and finance routes
 import userManagementRoutes from "./routes/userManagementRoutes.js";
 import customerRoutes from "./routes/customerRoutes.js";
 import invoiceRoutes from "./routes/invoiceRoutes.js";
+
+// Customer routes
 import customerOrderRoutes from "./routes/customerOrderRoutes.js";
+import customerPaymentRoutes from "./routes/customerPaymentRoutes.js";
+import customerOrderIssuingRoutes from "./routes/customerOrderIssuingRoutes.js";
 
 const app = express();
 
@@ -44,37 +48,53 @@ const PORT = process.env.PORT || 5000;
 // CORS CONFIGURATION
 // ======================================================
 
-// Add allowed browser origins to CLIENT_URL separated by commas.
-// Example:
-// CLIENT_URL=http://localhost:5174,https://your-domain.com
-//
-// Electron packaged application may send Origin: null.
-// Enable it explicitly using ALLOW_ELECTRON_ORIGIN=true.
+// Development and production allowed origins
+const defaultAllowedOrigins = [
+  "http://localhost:5174",
+  "http://127.0.0.1:5174",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+];
 
-const allowedOrigins = (
-  process.env.CLIENT_URL || "http://localhost:5174"
+// Additional origins from environment variables
+const environmentAllowedOrigins = (
+  process.env.CLIENT_URL || ""
 )
   .split(",")
   .map((origin) => origin.trim().replace(/\/$/, ""))
   .filter(Boolean);
 
+// Combine and remove duplicates
+const allowedOrigins = [
+  ...new Set([
+    ...defaultAllowedOrigins,
+    ...environmentAllowedOrigins,
+  ]),
+];
+
 const allowElectronOrigin =
   process.env.ALLOW_ELECTRON_ORIGIN === "true";
+
+console.log("Allowed CORS origins:", allowedOrigins);
+console.log("Allow Electron null origin:", allowElectronOrigin);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without an Origin header.
+      // Allow requests without Origin header
       if (!origin) {
         return callback(null, true);
       }
 
       const normalizedOrigin = origin.replace(/\/$/, "");
 
-      if (
-        allowedOrigins.includes(normalizedOrigin) ||
-        (origin === "null" && allowElectronOrigin)
-      ) {
+      // Allow configured browser origins
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+
+      // Allow Electron file:// origin only when explicitly enabled
+      if (origin === "null" && allowElectronOrigin) {
         return callback(null, true);
       }
 
@@ -82,7 +102,24 @@ app.use(
 
       return callback(new Error("Not allowed by CORS"));
     },
+
     credentials: true,
+
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+    ],
+
+    optionsSuccessStatus: 204,
   })
 );
 
@@ -91,53 +128,31 @@ app.use(
 // ======================================================
 
 app.use(express.json({ limit: "10mb" }));
-
 app.use(express.urlencoded({ extended: true }));
 
 // ======================================================
 // STATIONERY MANAGEMENT
+// Each route file handles its own authentication
+// and role-based authorization.
 // ======================================================
 
-app.use("/api/items", verifyToken, requireAdmin, itemRoutes);
+app.use("/api/items", itemRoutes);
 
-app.use("/api/suppliers", verifyToken, requireAdmin, supplierRoutes);
+app.use("/api/suppliers", supplierRoutes);
 
-app.use(
-  "/api/purchase-orders",
-  verifyToken,
-  requireAdmin,
-  purchaseOrderRoutes
-);
+app.use("/api/purchase-orders", purchaseOrderRoutes);
 
-app.use(
-  "/api/goods-receiving",
-  verifyToken,
-  requireAdmin,
-  goodsReceivingRoutes
-);
+app.use("/api/goods-receiving", goodsReceivingRoutes);
 
-app.use(
-  "/api/stock-register",
-  verifyToken,
-  requireAdmin,
-  stockRegisterRoutes
-);
+app.use("/api/stock-register", stockRegisterRoutes);
 
-app.use(
-  "/api/stock-issuing",
-  verifyToken,
-  requireAdmin,
-  stockIssuingRoutes
-);
+app.use("/api/stock-issuing", stockIssuingRoutes);
 
-app.use("/api/reorder", verifyToken, requireAdmin, reorderRoutes);
+app.use("/api/reorder", reorderRoutes);
 
 // ======================================================
 // DEPARTMENT MANAGEMENT
 // ======================================================
-
-// Authentication and permissions must be enforced
-// inside these individual route files.
 
 app.use("/api/department-requests", departmentRequestRoutes);
 
@@ -147,17 +162,11 @@ app.use("/api/departments", departmentRoutes);
 // USER MANAGEMENT
 // ======================================================
 
-// Authentication and permissions must be enforced
-// inside the user management route file.
-
 app.use("/api/users", userManagementRoutes);
 
 // ======================================================
 // WAREHOUSE MANAGEMENT
 // ======================================================
-
-// Authentication and permissions must be enforced
-// inside these individual route files.
 
 app.use("/api/warehouse/items", warehouseItemRoutes);
 
@@ -188,11 +197,15 @@ app.use(
 );
 
 // ======================================================
-// CUSTOMER ORDERS
+// CUSTOMER MANAGEMENT
 // ======================================================
 
-// Authentication and permissions are handled
-// inside customerOrderRoutes.js.
+// Customer-specific route files retain their own
+// authentication and authorization middleware.
+
+app.use("/api/customer/orders", customerPaymentRoutes);
+
+app.use("/api/customer/orders", customerOrderIssuingRoutes);
 
 app.use("/api/customer/orders", customerOrderRoutes);
 
@@ -222,10 +235,8 @@ app.get("/api/health", (req, res) => {
 
 // ======================================================
 // FIREBASE CONNECTION TEST
+// Super Admin / Admin only
 // ======================================================
-
-// Restrict this diagnostic endpoint to authenticated admins.
-// Remove this endpoint after deployment if it is no longer needed.
 
 app.get(
   "/api/firebase-test",
